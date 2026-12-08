@@ -192,7 +192,7 @@
     const dateRow = row => row.map(v => isDate(v) ? new Date(v + "T00:00:00Z") : v);
     const S = [];
     S.push(["Doctor Code", r.code], ["Doctor Name", r.docName], ["Source data updated since", Object.values(r.sheets).join(", ")],
-      ["Date extracted", `${pad(dt.getDate())} ${MON[dt.getMonth()]} ${dt.getFullYear()}`], []);
+      ["Date extracted", `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`], []);
     S.push(["A. NET SALDO CB up to 31 Dec 2020", r.net, r.has1820 ? undefined : `(no invoices before 2021 in ${r.sheets.INV1822 || "INV18-22"}; payments up to 31 Dec 2020 only)`], []);
     S.push(["B. PEMAKAIAN (saldo cb)"], ["Ship To", ...r.years, "Total"]);
     for (const p of r.pivRows) S.push([p.shipTo, ...p.vals.map(v => v == null ? undefined : v), p.total]);
@@ -219,7 +219,10 @@
     XLSX.utils.book_append_sheet(wb, s, "Summary");
     const payTotRow = new Array(16).fill(undefined); payTotRow[0] = "GRAND TOTAL"; if (r.payAmtCol >= 0) payTotRow[r.payAmtCol] = r.payTot;
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([r.payHdr, ...r.payRows.map(dateRow), payTotRow], opts), "Payment");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([PEM_HDR, ...r.pem.map(dateRow)], opts), "pemakaian");
+    const pemWs = XLSX.utils.aoa_to_sheet([PEM_HDR, ...r.pem.map(dateRow)], opts);
+    const rc = PEM_HDR.indexOf("cb rate %");
+    for (let i = 1; i <= r.pem.length; i++) { const cell = pemWs[XLSX.utils.encode_cell({ r: i, c: rc })]; if (cell && cell.t === "n") cell.z = "0.00%"; }
+    XLSX.utils.book_append_sheet(wb, pemWs, "pemakaian");
     return wb;
   }
 

@@ -99,6 +99,7 @@
           <input id="dQ" type="text" placeholder="Search: invoice no, doctor code, customer code, any text" aria-label="Search">
           <button class="btn" type="submit">Search</button>
           <button class="btn sec" type="button" id="dAdd">Add a row</button>
+          <button class="btn sec" type="button" id="dExport">Export to Excel</button>
         </form>
         <p id="dMsg" class="muted" role="status"></p>
         <p id="recalcBox" class="hidden"><span class="err">A CB rate, PYLIST or doctor table changed. </span><button class="btn" type="button" id="doRecalc">Recalculate invoices now</button></p>
@@ -160,7 +161,13 @@ const SUPABASE_URL = "https://fvgufqxdfopapkyuavpo.supabase.co";
 const SUPABASE_KEY = "sb_publishable_uz_t7Qhzm4Jn_cJPOgX2SQ_Y5OYoyI-";
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = id => document.getElementById(id);
-const fmt = v => (v == null || v === "") ? "" : (typeof v === "number" ? (v + 0).toLocaleString("en-US", { maximumFractionDigits: Math.abs(v) < 10 ? 4 : 0 }) : String(v));
+// Dates are stored as "YYYY-MM-DD" and shown as dd-mmm-yy (08-Dec-26).
+const MONS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const ISO = /^(\d{4})-(\d\d)-(\d\d)$/;
+const dmy = v => { const m = ISO.exec(v); return m ? m[3] + "-" + MONS[+m[2] - 1] + "-" + m[1].slice(2) : v; };
+const stampText = t => { const d = new Date(t), p = n => String(n).padStart(2, "0"); return p(d.getDate()) + "-" + MONS[d.getMonth()] + "-" + String(d.getFullYear()).slice(2) + " " + p(d.getHours()) + ":" + p(d.getMinutes()); };
+const showVal = v => v == null ? "" : dmy(String(v));
+const fmt = v => (v == null || v === "") ? "" : (typeof v === "number" ? (v + 0).toLocaleString("en-US", { maximumFractionDigits: Math.abs(v) < 10 ? 4 : 0 }) : dmy(String(v)));
 const show = (el, on) => el.classList.toggle("hidden", !on);
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -168,12 +175,17 @@ function el(tag, attrs, ...kids) {
   for (const k of kids) e.append(k instanceof Node ? k : document.createTextNode(k == null ? "" : String(k)));
   return e;
 }
+// Rate columns are stored as fractions (0.1) and shown as percentages (10%).
+const PCT = new Set(["cb rate %", "Cb rate", "Fee %", "Fee", "% CB"]);
+const pctText = v => +(v * 100).toFixed(4) + "%";
+const fmtC = (col, v) => PCT.has(col) && typeof v === "number" ? pctText(v) : fmt(v);
+const valC = (col, v) => PCT.has(col) && typeof v === "number" ? pctText(v) : showVal(v);
 function table(head, rows, opts = {}) {
   const t = el("table", opts.cls ? { class: opts.cls } : null);
   if (head) t.append(el("tr", null, ...head.map(h => el("th", null, h))));
   for (const r of rows) {
     const tr = el("tr", r.cls ? { class: r.cls } : null);
-    for (const v of (r.cells || r)) tr.append(el("td", typeof v === "number" ? { class: "n" } : null, fmt(v)));
+    (r.cells || r).forEach((v, i) => tr.append(el("td", typeof v === "number" ? { class: "n" } : null, fmtC(head && head[i], v))));
     t.append(tr);
   }
   return t;
@@ -216,7 +228,7 @@ async function loadMeta() {
   const missing = CB.KINDS.filter(k => !meta[k.kind]).map(k => k.label);
   if (data.length && missing.length) $("dataInfo").textContent += ". Missing: " + missing.join(", ");
   $("liveList").replaceChildren(table(["Data", "Sheet", "Rows", "Uploaded", "By"],
-    CB.KINDS.map(k => { const m = meta[k.kind]; return m ? [k.label, m.sheet, m.rows, new Date(m.at).toLocaleString(), m.by || ""] : [k.label, "(not uploaded)", "", "", ""]; })));
+    CB.KINDS.map(k => { const m = meta[k.kind]; return m ? [k.label, m.sheet, m.rows, stampText(m.at), m.by || ""] : [k.label, "(not uploaded)", "", "", ""]; })));
   try {
     const list = await all(() => sb.rpc("doctor_list2"));
     $("codes").replaceChildren(...list.map(d => el("option", { value: d.code }, d.name || "")));
@@ -407,12 +419,16 @@ $("dKind").replaceChildren(...CB.KINDS.map(k => el("option", { value: k.kind }, 
 function parseVal(col, text, orig) {
   text = text.trim();
   if (text === "") return null;
+  const dm = /^(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{2}|\d{4})$/.exec(text), mi = dm && MONS.findIndex(x => x.toLowerCase() === dm[2].toLowerCase());
+  if (dm && mi >= 0) return (dm[3].length === 2 ? "20" + dm[3] : dm[3]) + "-" + String(mi + 1).padStart(2, "0") + "-" + dm[1].padStart(2, "0");
   const pct = /^-?[\d.,]+%$/.test(text);
   const t = text.replace(/%$/, "").replace(/,/g, "");
-  if ((typeof orig === "number" || NUMERIC.has(col) || pct) && /^-?\d*\.?\d+$/.test(t)) return pct ? Number(t) / 100 : Number(t);
+  if ((typeof orig === "number" || NUMERIC.has(col) || pct) && /^-?\d*\.?\d+$/.test(t)) {
+    const n = Number(t);
+    return pct || (PCT.has(col) && Math.abs(n) > 1) ? n / 100 : n;   // in a rate column "10" means 10%
+  }
   return text;
 }
-const showVal = v => v == null ? "" : String(v);
 function keyCols(kind) {
   return { INV: ["Invoice No", "Inv Date", "Ship To", "Item", "Doctor Code-fnl", "cb rate %", "saldo cb", "py voucher"],
     INV2324: ["Invoice No", "Inv Date", "Ship To", "Item", "Doctor Code-fnl", "cb rate %", "saldo cb", "py voucher"],
@@ -432,9 +448,34 @@ $("searchForm").addEventListener("submit", async e => {
     const all = { ...r.d, ...r.c };
     const btn = el("button", { class: "btn sec", type: "button" }, "Edit");
     btn.addEventListener("click", () => openEdit(r));
-    t.append(el("tr", null, el("td", null, btn), el("td", null, r.id), ...cols.map(c => el("td", typeof all[c] === "number" ? { class: "n" } : null, fmt(all[c]) + (r.o && c in r.o ? " ✎" : "")))));
+    t.append(el("tr", null, el("td", null, btn), el("td", null, r.id), ...cols.map(c => el("td", typeof all[c] === "number" ? { class: "n" } : null, fmtC(c, all[c]) + (r.o && c in r.o ? " ✎" : "")))));
   }
   $("dList").replaceChildren(t);
+});
+// Export every live row of the chosen table (filtered by the search box, same match rule as search_rows) to .xlsx.
+$("dExport").addEventListener("click", async () => {
+  const kind = $("dKind").value, q = $("dQ").value.trim(), ql = q.toLowerCase(), qc = q.toUpperCase();
+  const label = CB.KINDS.find(k => k.kind === kind).label;
+  $("dMsg").textContent = "Preparing export…";
+  const { data: bs, error: be } = await sb.from("batches").select("batch").eq("kind", kind).eq("active", true);
+  if (be) { $("dMsg").textContent = "Error: " + be.message; return; }
+  const ids = bs.map(b => b.batch), out = [];
+  if (ids.length) for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("rows").select("id,d,c,o,code").eq("kind", kind).in("batch", ids).order("id").range(from, from + 999);
+    if (error) { $("dMsg").textContent = "Error: " + error.message; return; }
+    for (const r of data) { const all = { ...r.d, ...r.c }; if (!q || r.code === qc || JSON.stringify(all).toLowerCase().includes(ql)) out.push(all); }
+    $("dMsg").textContent = "Preparing export… " + (from + data.length).toLocaleString() + " rows read";
+    if (data.length < 1000) break;
+  }
+  if (!out.length) { $("dMsg").textContent = "Nothing to export."; return; }
+  const order = [...(CB.KEEP[kind] || (meta[kind] && meta[kind].header) || []), ...(CB.FORMULA[kind] || [])];
+  const extra = new Set(); out.forEach(r => Object.keys(r).forEach(k => order.includes(k) || extra.add(k)));
+  const head = [...new Set([...order, ...extra])].filter(h => h && out.some(r => r[h] != null && r[h] !== ""));
+  const ws = XLSX.utils.aoa_to_sheet([head, ...out.map(r => head.map(h => { const v = r[h] ?? null; return ISO.test(v) ? new Date(v + "T00:00:00Z") : v; }))], { cellDates: true, dateNF: "dd-mmm-yy" });
+  head.forEach((h, j) => { if (PCT.has(h)) for (let i = 1; i <= out.length; i++) { const c = ws[XLSX.utils.encode_cell({ r: i, c: j })]; if (c && c.t === "n") c.z = "0.00%"; } });
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, label.replace(/[\\/?*\[\]:]/g, " ").slice(0, 31));
+  XLSX.writeFile(wb, (((meta[kind] && meta[kind].sheet) || label) + (q ? " - " + q : "") + " " + new Date().toISOString().slice(0, 10)).replace(/[\\/?*:"<>|]/g, " ") + ".xlsx");
+  $("dMsg").textContent = out.length.toLocaleString() + " rows exported.";
 });
 function openEdit(r) {
   const kind = r ? r.kind : $("dKind").value;
@@ -447,16 +488,16 @@ function openEdit(r) {
   const t = table(["Column", "Value"], []);
   for (const c of cols) {
     if (formula.has(c) && kind !== "PEN") continue;
-    const inp = el("input", { type: "text", "aria-label": c, value: showVal(r ? r.d[c] : null), placeholder: DATECOL.test(c) ? "YYYY-MM-DD" : null });
+    const inp = el("input", { type: "text", "aria-label": c, value: valC(c, r ? r.d[c] : null), placeholder: DATECOL.test(c) ? "dd-mmm-yy" : null });
     editing.inputs[c] = inp;
     t.append(el("tr", null, el("td", null, kind === "PEN" && c === "OMCode Penagihan" ? c + " (used when no cbratepenagihan1 match)" : c), el("td", null, inp)));
   }
   if (formula.size && r) {
     t.append(el("tr", null, el("th", null, "Formula column"), el("th", null, "Formula result · Typed value")));
     for (const c of formula) {
-      const inp = el("input", { type: "text", "aria-label": "Typed value for " + c, value: showVal(r.o[c]), placeholder: "use formula" });
+      const inp = el("input", { type: "text", "aria-label": "Typed value for " + c, value: valC(c, r.o[c]), placeholder: "use formula" });
       editing.overrides[c] = inp;
-      t.append(el("tr", null, el("td", null, c), el("td", null, el("span", { class: "muted" }, fmt(r.c[c]) + "  "), inp)));
+      t.append(el("tr", null, el("td", null, c), el("td", null, el("span", { class: "muted" }, fmtC(c, r.c[c]) + "  "), inp)));
     }
   }
   $("editForm").replaceChildren(t); $("eMsg").textContent = ""; $("eMsg").className = "";
@@ -494,11 +535,11 @@ $("eDel").addEventListener("click", async () => {
 // ---------- Change history ----------
 function diffText(ch) {
   const a = (ch.old && ch.old.d) || {}, b = (ch.new && ch.new.d) || {}, ao = (ch.old && ch.old.o) || {}, bo = (ch.new && ch.new.o) || {};
-  if (ch.action === "delete") return "Deleted: " + Object.values(a).filter(v => v != null).slice(0, 6).join(" · ");
-  if (ch.action === "insert") return "Added: " + Object.values(b).filter(v => v != null).slice(0, 6).join(" · ");
+  if (ch.action === "delete") return "Deleted: " + Object.entries(a).filter(([, v]) => v != null).slice(0, 6).map(([k, v]) => fmtC(k, v)).join(" · ");
+  if (ch.action === "insert") return "Added: " + Object.entries(b).filter(([, v]) => v != null).slice(0, 6).map(([k, v]) => fmtC(k, v)).join(" · ");
   const out = [];
-  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.push(k + ": " + showVal(a[k]) + " → " + showVal(b[k]));
-  for (const k of new Set([...Object.keys(ao), ...Object.keys(bo)])) if (JSON.stringify(ao[k]) !== JSON.stringify(bo[k])) out.push(k + " (typed): " + (ao[k] == null ? "formula" : showVal(ao[k])) + " → " + (bo[k] == null ? "formula" : showVal(bo[k])));
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.push(k + ": " + valC(k, a[k]) + " → " + valC(k, b[k]));
+  for (const k of new Set([...Object.keys(ao), ...Object.keys(bo)])) if (JSON.stringify(ao[k]) !== JSON.stringify(bo[k])) out.push(k + " (typed): " + (ao[k] == null ? "formula" : valC(k, ao[k])) + " → " + (bo[k] == null ? "formula" : valC(k, bo[k])));
   return out.join("; ");
 }
 async function loadHistory() {
@@ -515,7 +556,7 @@ async function loadHistory() {
       loadHistory();
     });
     const k = CB.KINDS.find(x => x.kind === ch.kind);
-    t.append(el("tr", null, el("td", null, new Date(ch.at).toLocaleString()), el("td", null, ch.by || ""), el("td", null, k ? k.label : ch.kind),
+    t.append(el("tr", null, el("td", null, stampText(ch.at)), el("td", null, ch.by || ""), el("td", null, k ? k.label : ch.kind),
       el("td", null, ch.row_id), el("td", { style: "white-space:normal;min-width:360px" }, diffText(ch)), el("td", null, undo)));
   }
   $("hList").replaceChildren(t);
@@ -539,7 +580,7 @@ async function loadUsers() {
       if (!confirm("Remove access for " + u.email + "?")) return;
       try { await callUsers({ action: "remove", email: u.email }); loadUsers(); } catch (e) { alert(e.message); }
     });
-    t.append(el("tr", null, el("td", null, u.email), el("td", null, u.is_admin ? "Admin" : "Viewer"), el("td", null, new Date(u.added_at).toLocaleDateString()), el("td", null, rm)));
+    t.append(el("tr", null, el("td", null, u.email), el("td", null, u.is_admin ? "Admin" : "Viewer"), el("td", null, stampText(u.added_at).slice(0, 9)), el("td", null, rm)));
   }
   $("userList").replaceChildren(t);
 }
