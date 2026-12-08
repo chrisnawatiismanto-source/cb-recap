@@ -611,6 +611,7 @@ $("doUpload").addEventListener("click", async () => {
       const { error: e3 } = await sb.rpc("activate_batch2", { p_batch: b.batch, p_replace: replace });
       if (e3) throw e3;
       done.push(name + " (" + recs.length.toLocaleString() + " rows " + (replace ? "replaced" : "added") + ")");
+      await tidyUp(m => { msg.textContent = m; });
     }
     // invoices uploaded before a changed lookup table need recalculating
     const need = new Set();
@@ -623,6 +624,18 @@ $("doUpload").addEventListener("click", async () => {
     show($("prog"), false); $("file").disabled = false; $("doUpload").disabled = false; loadMeta();
   }
 });
+
+// ---------- Tidy up after an upload: remove replaced rows in small steps, refresh statistics ----------
+async function tidyUp(say) {
+  for (let n = 0; ; ) {
+    say("Removing the replaced rows… " + n.toLocaleString());
+    const { data, error } = await sb.rpc("purge_retired");
+    if (error) throw error;
+    if (!data) break;
+    n += data;
+  }
+  await sb.rpc("refresh_stats");   // only speeds up later uploads; ignore a failure
+}
 
 // ---------- Recalculation ----------
 const DEPS = { CBRATE: ["INV"], OMREQ: ["INV"], DOCNAME: ["INV"], PYLIST: ["INV", "INV2324"], PENMAP: ["PEN"], PENFEE: ["PEN"] };
