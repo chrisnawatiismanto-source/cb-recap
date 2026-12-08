@@ -623,7 +623,10 @@ $("doUpload").addEventListener("click", async () => {
         for (let attempt = 0; attempt < 3; attempt++) { ({ error: err } = await sb.from("rows").insert(chunk)); if (!err) break; await new Promise(r => setTimeout(r, 2000)); }
         if (err) throw new Error(name + ": upload stopped at row " + i + " (" + err.message + "). The previous data is still live; try again.");
       }
-      const { error: e3 } = await sb.rpc("activate_batch2", { p_batch: b.batch, p_replace: replace });
+      const { error: e3 } = await rpc("activate_batch2", { p_batch: b.batch, p_replace: replace }, async () => {
+        const { data: x } = await sb.from("batches").select("active").eq("batch", b.batch).single();
+        return x && x.active;   // a timed-out call may still have gone through
+      });
       if (e3) throw e3;
       done.push(name + " (" + recs.length.toLocaleString() + " rows " + (replace ? "replaced" : "added") + ")");
       await tidyUp(m => { msg.textContent = m; });
@@ -632,6 +635,7 @@ $("doUpload").addEventListener("click", async () => {
     const need = new Set();
     for (const k of changed) for (const t of (DEPS[k] || [])) if (!picked.some(p => CB.kindOf(p.name) === t && order.indexOf(t) > order.indexOf(k))) need.add(t);
     await recalc([...need], m => { msg.textContent = m; });
+    await sb.rpc("refresh_stats");   // only speeds up later uploads; ignore a failure
     msg.textContent = "Done. Now live: " + done.join(", ") + "."; msg.className = "ok";
   } catch (err) {
     msg.textContent = (done.length ? "Uploaded: " + done.join(", ") + ". " : "") + "Error: " + (err.message || err); msg.className = "err";
@@ -644,12 +648,21 @@ $("doUpload").addEventListener("click", async () => {
 async function tidyUp(say) {
   for (let n = 0; ; ) {
     say("Removing the replaced rows… " + n.toLocaleString());
-    const { data, error } = await sb.rpc("purge_retired");
+    const { data, error } = await rpc("purge_retired");
     if (error) throw error;
     if (!data) break;
     n += data;
   }
-  await sb.rpc("refresh_stats");   // only speeds up later uploads; ignore a failure
+}
+// The free database stops any statement after 8 s; when it is busy a step can hit that, so retry such steps.
+async function rpc(fn, args, alreadyDone) {
+  let res;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) { await new Promise(r => setTimeout(r, 3000 * attempt)); if (alreadyDone && await alreadyDone()) return { data: null, error: null }; }
+    res = await sb.rpc(fn, args);
+    if (!res.error || !/timeout|fetch|network|502|503|504/i.test(res.error.message || "")) return res;
+  }
+  return res;
 }
 
 // ---------- Recalculation ----------
@@ -659,7 +672,7 @@ async function recalc(kinds, say) {
     const total = (meta[k] && meta[k].rows) || 0; let after = 0, n = 0;
     for (;;) {
       say("Recalculating " + CB.KINDS.find(x => x.kind === k).label + ": " + n.toLocaleString() + (total ? " of " + total.toLocaleString() : "") + " rows…");
-      const { data, error } = await sb.rpc("recalc", { p_kind: k, p_after: after });
+      const { data, error } = await rpc("recalc", { p_kind: k, p_after: after });
       if (error) throw error;
       if (data == null) break;
       after = data; n += 1500;
