@@ -102,7 +102,7 @@
           <button class="btn sec" type="button" id="dExport">Export to Excel</button>
         </form>
         <p id="dMsg" class="muted" role="status"></p>
-        <p id="recalcBox" class="hidden"><span class="err">A CB rate, PYLIST or doctor table changed. </span><button class="btn" type="button" id="doRecalc">Recalculate invoices now</button></p>
+        <p id="recalcBox" class="hidden"><span class="err">Linked invoices could not be recalculated. </span><button class="btn" type="button" id="doRecalc">Recalculate invoices now</button></p>
         <div id="dList" class="scroll"></div>
       </div>
       <div class="card hidden" id="editCard">
@@ -405,6 +405,24 @@ async function rpc(fn, args, alreadyDone) {
 
 // ---------- Recalculation ----------
 const DEPS = { CBRATE: ["INV"], OMREQ: ["INV"], DOCNAME: ["INV"], PYLIST: ["INV", "INV2324"], PENMAP: ["PEN"], PENFEE: ["PEN"] };
+// Which invoices an edited lookup row feeds: [invoice table, invoice column, lookup column]; no column = the whole table.
+const LINKS = { CBRATE: [["INV", "Customer Code", "Customer Code"]], OMREQ: [["INV", "Customer Code", "Customer Code"]],
+  DOCNAME: [["INV", "Doctor Code-fnl", "Code"]], PYLIST: [["INV", "Invoice No", "Inv No"], ["INV2324", "Invoice No", "Inv No"]],
+  PENMAP: [["PEN"]], PENFEE: [["PEN", "OMCode Penagihan", "OMCode Penagihan"]] };
+// Recalculate only the invoices linked to the given lookup rows (their old and new values).
+async function recalcLinked(kind, ds, say) {
+  for (const [t, field, key] of LINKS[kind] || []) {
+    const keys = field ? [...new Set(ds.filter(Boolean).map(d => d[key]).filter(v => v != null && v !== "").map(v => String(v).toLowerCase()))] : null;
+    if (field && !keys.length) continue;
+    for (let after = 0; ;) {
+      say("Recalculating linked " + CB.KINDS.find(x => x.kind === t).label + "…");
+      const { data, error } = await rpc("recalc", { p_kind: t, p_after: after, p_field: field || null, p_keys: keys });
+      if (error) throw error;
+      if (data == null) break;
+      after = data;
+    }
+  }
+}
 async function recalc(kinds, say) {
   for (const k of kinds) {
     const total = (meta[k] && meta[k].rows) || 0; let after = 0, n = 0;
@@ -522,8 +540,11 @@ $("dAdd").addEventListener("click", () => {
   openEdit(null);
 });
 $("eCancel").addEventListener("click", () => show($("editCard"), false));
-async function afterChange(kind) {
-  if (DEPS[kind]) show($("recalcBox"), true);
+async function afterChange(kind, ds) {
+  if (LINKS[kind]) {
+    try { await recalcLinked(kind, ds, m => { $("dMsg").textContent = m; }); }
+    catch (e) { $("dMsg").textContent = "Saved, but recalculating failed: " + e.message; show($("recalcBox"), true); return; }
+  }
   $("searchForm").requestSubmit();
 }
 $("eSave").addEventListener("click", async () => {
@@ -535,14 +556,14 @@ $("eSave").addEventListener("click", async () => {
   const q = r ? sb.from("rows").update({ d, o }).eq("id", r.id) : sb.from("rows").insert({ batch: meta[kind].batch, kind, d });
   const { error } = await q;
   if (error) { m.textContent = "Error: " + error.message; m.className = "err"; return; }
-  m.textContent = "Saved."; m.className = "ok"; show($("editCard"), false); afterChange(kind);
+  m.textContent = "Saved."; m.className = "ok"; show($("editCard"), false); afterChange(kind, [r && r.d, d]);
 });
 $("eDel").addEventListener("click", async () => {
   const { r, kind } = editing;
   if (!confirm("Delete row " + r.id + "? You can undo this from Change history.")) return;
   const { error } = await sb.from("rows").delete().eq("id", r.id);
   if (error) { $("eMsg").textContent = "Error: " + error.message; $("eMsg").className = "err"; return; }
-  show($("editCard"), false); afterChange(kind);
+  show($("editCard"), false); afterChange(kind, [r.d]);
 });
 
 // ---------- Change history ----------
@@ -565,7 +586,10 @@ async function loadHistory() {
       if (!confirm("Undo this change?")) return;
       const { error } = await sb.rpc("restore_change", { p_id: ch.id });
       $("hMsg").textContent = error ? "Error: " + error.message : "Undone."; $("hMsg").className = error ? "err" : "ok";
-      if (!error && DEPS[ch.kind]) show($("recalcBox"), true);
+      if (!error && LINKS[ch.kind]) {
+        try { await recalcLinked(ch.kind, [ch.old && ch.old.d, ch.new && ch.new.d], m => { $("hMsg").textContent = m; }); $("hMsg").textContent = "Undone and recalculated."; }
+        catch (e) { $("hMsg").textContent = "Undone, but recalculating failed: " + e.message + ". Use Recalculate in Edit data."; show($("recalcBox"), true); }
+      }
       loadHistory();
     });
     const k = CB.KINDS.find(x => x.kind === ch.kind);
