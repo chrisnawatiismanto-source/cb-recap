@@ -587,7 +587,7 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
 // ---------- Live CHKBUD ----------
 let partsCache = null, saldo = null;
 async function getParts() {
-  if (!partsCache) partsCache = await all(() => sb.rpc("saldo_parts"));
+  if (!partsCache) { const { data, error } = await rpc("saldo_parts"); if (error) throw error; partsCache = data || []; }
   return partsCache;
 }
 function dataChanged() { partsCache = null; saldo = null; }
@@ -646,7 +646,7 @@ $("recapForm").addEventListener("submit", async e => {
     const recs = (await all(() => sb.rpc("doctor_rows2", { p_code: code })))
       .map(x => ({ kind: x.kind, d: CB.asArray(x.kind, x.d, meta) })).filter(x => x.d);
     const r = CB.recap(code, recs, meta);
-    r.live = CB.chkbudOne(await getParts(), code, new Date().getFullYear());
+    try { r.live = CB.chkbudOne(await getParts(), code, new Date().getFullYear()); } catch (e) { r.live = null; }   // falls back to the uploaded CHKBUD
     if (!recs.length) { $("recapMsg").textContent = "Doctor Code " + code + " was not found in any data."; return; }
     lastRecap = r; $("dl").disabled = false; $("recapMsg").textContent = "";
     renderRecap(r);
