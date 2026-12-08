@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>CB Recap</title>
+<style>
+  :root { --ink:#1d2530; --muted:#667085; --line:#e3e6ea; --bg:#f6f7f9; --acc:#0f5fa8; --bad:#b42318; --ok:#067647; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:10px 20px; display:flex; gap:16px; align-items:center; }
+  header h1 { font-size:16px; margin:0 16px 0 0; }
+  nav button { background:none; border:0; padding:8px 10px; font:inherit; color:var(--muted); cursor:pointer; border-radius:6px; }
+  nav button.on { color:var(--ink); background:var(--bg); font-weight:600; }
+  header .me { margin-left:auto; color:var(--muted); font-size:13px; }
+  main { max-width:1100px; margin:24px auto; padding:0 20px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 12px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=text], input[type=email], input[type=password] { width:100%; max-width:360px; padding:8px 10px; border:1px solid #cfd4da; border-radius:6px; font:inherit; }
+  button.btn { background:var(--acc); color:#fff; border:0; border-radius:6px; padding:8px 14px; font:inherit; cursor:pointer; }
+  button.btn.sec { background:#fff; color:var(--ink); border:1px solid #cfd4da; }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .err { color:var(--bad); } .ok { color:var(--ok); } .muted { color:var(--muted); }
+  table { border-collapse:collapse; font-size:13px; }
+  th, td { border:1px solid var(--line); padding:4px 8px; text-align:left; white-space:nowrap; }
+  th { background:var(--bg); font-weight:600; }
+  td.n { text-align:right; font-variant-numeric:tabular-nums; }
+  tr.tot td { font-weight:600; background:#fafbfc; }
+  .scroll { overflow:auto; max-height:420px; }
+  .kv td:first-child { color:var(--muted); width:340px; }
+  .big td { font-size:15px; font-weight:700; }
+  .flag { background:#fde8e8; }
+  .hidden { display:none !important; }
+  #login { max-width:380px; margin:80px auto; }
+  progress { width:100%; max-width:480px; }
+</style>
+</head>
+<body>
+<div id="login" class="card hidden">
+  <h2>CB Recap: log in</h2>
+  <form id="loginForm">
+    <label for="em">Email</label><input id="em" type="email" autocomplete="username" required>
+    <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+    <p><button class="btn" type="submit">Log in</button></p>
+    <p id="loginMsg" class="err" role="alert"></p>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>CB Recap</h1>
+    <nav>
+      <button data-tab="recap" class="on">Doctor recap</button>
+      <button data-tab="upload" class="admin">Monthly upload</button>
+      <button data-tab="users" class="admin">Users</button>
+      <button data-tab="account">My password</button>
+    </nav>
+    <span class="me" id="me"></span>
+    <button class="btn sec" id="logout">Log out</button>
+  </header>
+  <main>
+    <section id="tab-recap">
+      <div class="card">
+        <form id="recapForm" class="row">
+          <input id="code" type="text" list="codes" placeholder="Doctor Code, e.g. OM00010-004" aria-label="Doctor Code" autocomplete="off">
+          <datalist id="codes"></datalist>
+          <button class="btn" type="submit">Show recap</button>
+          <button class="btn sec" type="button" id="dl" disabled>Download Excel</button>
+        </form>
+        <p id="recapMsg" class="muted" role="status"></p>
+        <p id="dataInfo" class="muted"></p>
+      </div>
+      <div id="recapOut"></div>
+    </section>
+
+    <section id="tab-upload" class="hidden">
+      <div class="card">
+        <h2>Monthly upload</h2>
+        <p class="muted">Pick the updated workbook (after Excel has recalculated it). The app finds these sheets by name and replaces only the ones you tick: INV18-22, INV23-24, the latest IN&lt;date&gt; sheet, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. The old data stays live until a sheet has fully uploaded.</p>
+        <input type="file" id="file" accept=".xlsx,.xlsm,.xlsb">
+        <div id="sheetList"></div>
+        <p><button class="btn" id="doUpload" disabled>Upload ticked sheets</button></p>
+        <progress id="prog" class="hidden" max="1" value="0"></progress>
+        <p id="upMsg" role="status"></p>
+      </div>
+      <div class="card"><h2>Data currently live</h2><div id="liveList"></div></div>
+    </section>
+
+    <section id="tab-users" class="hidden">
+      <div class="card">
+        <h2>Give someone access</h2>
+        <p class="muted">Creates a login with a starting password. Send them the link to this app, their email and the starting password; they can change it under "My password".</p>
+        <form id="addUser">
+          <label for="nuEmail">Email</label><input id="nuEmail" type="email" required>
+          <label for="nuPw">Starting password (at least 8 characters)</label><input id="nuPw" type="text" minlength="8" required>
+          <label><input type="checkbox" id="nuAdmin"> Admin (can upload data and manage users)</label>
+          <p><button class="btn" type="submit">Create login</button></p>
+          <p id="userMsg" role="status"></p>
+        </form>
+      </div>
+      <div class="card"><h2>People with access</h2><div id="userList"></div></div>
+    </section>
+
+    <section id="tab-account" class="hidden">
+      <div class="card">
+        <h2>Change my password</h2>
+        <form id="pwForm">
+          <label for="np1">New password (at least 8 characters)</label><input id="np1" type="password" minlength="8" autocomplete="new-password" required>
+          <label for="np2">Repeat new password</label><input id="np2" type="password" minlength="8" autocomplete="new-password" required>
+          <p><button class="btn" type="submit">Save password</button></p>
+          <p id="pwMsg" role="status"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>/*XLSX*/</script>
+<script>/*SUPABASE*/</script>
+<script>/*CORE*/</script>
+<script>
+const SUPABASE_URL = "https://fvgufqxdfopapkyuavpo.supabase.co";
+const SUPABASE_KEY = "sb_publishable_uz_t7Qhzm4Jn_cJPOgX2SQ_Y5OYoyI-";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+const fmt = v => (v == null || v === "") ? "" : (typeof v === "number" ? (v + 0).toLocaleString("en-US", { maximumFractionDigits: 0 }) : String(v));
+const show = (el, on) => el.classList.toggle("hidden", !on);
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(k, v);
+  for (const k of kids) e.append(k instanceof Node ? k : document.createTextNode(k == null ? "" : String(k)));
+  return e;
+}
+function table(head, rows, opts = {}) {
+  const t = el("table", opts.cls ? { class: opts.cls } : null);
+  if (head) t.append(el("tr", null, ...head.map(h => el("th", null, h))));
+  for (const r of rows) {
+    const tr = el("tr", r.cls ? { class: r.cls } : null);
+    for (const v of (r.cells || r)) tr.append(el("td", typeof v === "number" ? { class: "n" } : null, fmt(v)));
+    t.append(tr);
+  }
+  return t;
+}
+// Read all rows of a query, 1000 at a time (the server's page size).
+async function all(q) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await q().range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+
+let me = null, isAdmin = false, lastRecap = null, meta = {};
+
+async function start() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { show($("login"), true); show($("app"), false); return; }
+  me = session.user.email;
+  const { data: u } = await sb.from("app_users").select("is_admin").eq("email", me.toLowerCase()).maybeSingle();
+  if (!u) { await sb.auth.signOut(); $("loginMsg").textContent = "This login has no access to CB Recap. Ask the admin to add you."; show($("login"), true); show($("app"), false); return; }
+  isAdmin = u.is_admin;
+  $("me").textContent = me;
+  document.querySelectorAll("nav .admin").forEach(b => show(b, isAdmin));
+  show($("login"), false); show($("app"), true);
+  await loadMeta();
+}
+
+async function loadMeta() {
+  const { data, error } = await sb.from("batches").select("kind,sheet_name,header,row_count,uploaded_at,uploaded_by").eq("active", true);
+  if (error) { $("dataInfo").textContent = "Could not read data: " + error.message; return; }
+  meta = {};
+  for (const b of data) meta[b.kind] = { sheet: b.sheet_name, header: b.header, rows: b.row_count, at: b.uploaded_at, by: b.uploaded_by };
+  $("dataInfo").textContent = data.length ? "Data: " + CB.KINDS.filter(k => meta[k.kind]).map(k => meta[k.kind].sheet).join(", ") : "No data uploaded yet.";
+  const missing = CB.KINDS.filter(k => !meta[k.kind]).map(k => k.label);
+  if (data.length && missing.length) $("dataInfo").textContent += ". Missing: " + missing.join(", ");
+  $("liveList").replaceChildren(table(["Data", "Sheet", "Rows", "Uploaded", "By"],
+    CB.KINDS.map(k => { const m = meta[k.kind]; return m ? [k.label, m.sheet, m.rows, new Date(m.at).toLocaleString(), m.by || ""] : [k.label, "(not uploaded)", "", "", ""]; })));
+  try {
+    const list = await all(() => sb.rpc("doctor_list"));
+    $("codes").replaceChildren(...list.map(d => el("option", { value: d.code }, d.name || "")));
+  } catch (e) { /* the list is only a convenience */ }
+}
+
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault(); $("loginMsg").textContent = "";
+  const { error } = await sb.auth.signInWithPassword({ email: $("em").value.trim(), password: $("pw").value });
+  if (error) { $("loginMsg").textContent = error.message === "Invalid login credentials" ? "Wrong email or password." : error.message; return; }
+  $("pw").value = ""; start();
+});
+$("logout").addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  for (const t of ["recap", "upload", "users", "account"]) show($("tab-" + t), t === b.dataset.tab);
+  if (b.dataset.tab === "users") loadUsers();
+  if (b.dataset.tab === "upload") loadMeta();
+}));
+
+// ---------- Recap ----------
+$("recapForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const code = CB.normCode($("code").value);
+  if (!code) return;
+  $("recapMsg").textContent = "Loading " + code + "…"; $("dl").disabled = true; $("recapOut").replaceChildren();
+  try {
+    const recs = await all(() => sb.rpc("doctor_rows", { p_code: code }));
+    const r = CB.recap(code, recs, meta);
+    if (!recs.length) { $("recapMsg").textContent = "Doctor Code " + code + " was not found in any data."; return; }
+    lastRecap = r; $("dl").disabled = false; $("recapMsg").textContent = "";
+    renderRecap(r);
+  } catch (err) { $("recapMsg").textContent = "Error: " + (err.message || err); }
+});
+$("dl").addEventListener("click", () => {
+  if (!lastRecap) return;
+  const now = new Date();
+  XLSX.writeFile(CB.toWorkbook(XLSX, lastRecap, now), CB.fileName(lastRecap, now));
+});
+
+function renderRecap(r) {
+  const out = $("recapOut");
+  const head = el("div", { class: "card" }, el("h2", null, r.code + " · " + r.docName));
+  head.append(table(null, [
+    ["A. Net saldo CB up to 31 Dec 2020", r.net],
+    ["B. Pemakaian (saldo cb), grand total", r.gt],
+    ["C. Payment from 1 Jan 2021", -r.payTot],
+    ["C. Invoice offset", -r.offTot],
+    { cells: ["SALDO", r.saldo], cls: "tot" },
+  ], { cls: "kv" }));
+  if (!r.has1820) head.append(el("p", { class: "muted" }, "No invoices before 2021; the net is payments up to 31 Dec 2020 only."));
+  const chk = el("div", { class: "card" }, el("h2", null, "E. Cross check (" + (r.sheets.CHK || "CHKBUD") + ")"));
+  if (r.chkCount) {
+    const diffRow = { cells: ["Difference (SALDO - Available - Unavailable)", r.diff], cls: Math.abs(r.diff) >= 1 ? "flag" : "" };
+    chk.append(table(null, [["Available (Sisa budget yg bisa dipakai)", r.avail], ["Unavailable (Total unavailable)", r.unav], ["Available + Unavailable", r.avail + r.unav], diffRow], { cls: "kv" }));
+    chk.append(el("p", { class: Math.abs(r.diff) >= 1 ? "err" : "ok" }, Math.abs(r.diff) >= 1 ? "SALDO does not match CHKBUD." : "SALDO matches CHKBUD."));
+    if (r.chkCount > 1) chk.append(el("p", { class: "muted" }, "Code appears " + r.chkCount + " times in CHKBUD; amounts summed."));
+  } else chk.append(el("p", null, "Not found in " + (r.sheets.CHK || "CHKBUD") + "."));
+  const piv = el("div", { class: "card" }, el("h2", null, "B. Pemakaian per Ship To and year (saldo cb)"),
+    el("div", { class: "scroll" }, table(["Ship To", ...r.years, "Total"], [
+      ...r.pivRows.map(p => [p.shipTo, ...p.vals, p.total]),
+      { cells: ["GRAND TOTAL", ...r.colTot, r.gt], cls: "tot" }])));
+  const off = el("div", { class: "card" }, el("h2", null, "C. Invoice offset"),
+    r.offRows.length ? table(["Invoice No", "Amount", "Invoice Date"], [...r.offRows.map(o => [o[0], -o[2], o[1]]), { cells: ["Total", -r.offTot, ""], cls: "tot" }]) : el("p", { class: "muted" }, "None."));
+  const LIM = 300;
+  const payTotRow = r.payHdr.map((h, j) => j === 0 ? "GRAND TOTAL" : j === r.payAmtCol ? r.payTot : "");
+  const pay = el("div", { class: "card" }, el("h2", null, "Payment (" + r.payRows.length + " rows, CB Date from 1 Jan 2021)"),
+    el("div", { class: "scroll" }, table(r.payHdr, [...r.payRows.slice(0, LIM), { cells: payTotRow, cls: "tot" }])));
+  const pem = el("div", { class: "card" }, el("h2", null, "pemakaian (" + r.pem.length + " rows)"),
+    el("div", { class: "scroll" }, table(CB.PEM_HDR, r.pem.slice(0, LIM))));
+  if (r.payRows.length > LIM || r.pem.length > LIM) pem.append(el("p", { class: "muted" }, "Showing the first " + LIM + " rows; the Excel download has all of them."));
+  out.replaceChildren(head, chk, piv, off, pay, pem);
+}
+
+// ---------- Upload ----------
+let upFile = null, upNames = [];
+$("file").addEventListener("change", async () => {
+  upFile = $("file").files[0]; $("upMsg").textContent = ""; $("sheetList").replaceChildren(); $("doUpload").disabled = true;
+  if (!upFile) return;
+  $("upMsg").textContent = "Reading sheet names…";
+  const wb = XLSX.read(await upFile.arrayBuffer(), { bookSheets: true });
+  upNames = wb.SheetNames.filter(n => CB.kindOf(n));
+  const byKind = {};
+  for (const n of upNames) (byKind[CB.kindOf(n)] ||= []).push(n);
+  const dup = Object.values(byKind).filter(a => a.length > 1);
+  if (dup.length) { $("upMsg").textContent = "More than one sheet of the same kind: " + dup.map(a => a.join(" / ")).join("; ") + ". Keep only the latest one in the file."; $("upMsg").className = "err"; return; }
+  if (!upNames.length) { $("upMsg").textContent = "No known sheets found in this file."; $("upMsg").className = "err"; return; }
+  $("upMsg").textContent = ""; $("upMsg").className = "";
+  const monthly = new Set(["INV", "PEN", "PAY", "OFF", "CHK"]);
+  $("sheetList").replaceChildren(...CB.KINDS.filter(k => byKind[k.kind]).map(k => {
+    const n = byKind[k.kind][0], now = meta[k.kind] ? meta[k.kind].sheet : "nothing yet";
+    const cb = el("input", { type: "checkbox", value: n });
+    cb.checked = monthly.has(k.kind) || !meta[k.kind];
+    return el("label", null, cb, " " + n + "  ", el("span", { class: "muted" }, "(" + k.label + "; replaces " + now + ")"));
+  }));
+  $("doUpload").disabled = false;
+});
+
+$("doUpload").addEventListener("click", async () => {
+  const picked = [...$("sheetList").querySelectorAll("input:checked")].map(x => x.value);
+  if (!picked.length) return;
+  $("doUpload").disabled = true; $("file").disabled = true; show($("prog"), true);
+  const msg = $("upMsg"); msg.className = "";
+  const done = [];
+  try {
+    const buf = await upFile.arrayBuffer();
+    for (const name of picked) {
+      const kind = CB.kindOf(name);
+      msg.textContent = "Reading sheet " + name + " (large sheets take up to a minute)…"; $("prog").removeAttribute("value");
+      await new Promise(r => setTimeout(r, 50));
+      let wb = XLSX.read(buf, { sheets: [name], dense: true, cellFormula: false, cellHTML: false, cellText: false, cellNF: true });
+      const { header, rows } = CB.sheetRows(XLSX, wb.Sheets[name]); wb = null;
+      const recs = CB.extract(kind, name, header, rows);
+      if (!recs.length) throw new Error("Sheet " + name + " has no rows with a doctor code.");
+      const { data: b, error: e1 } = await sb.from("batches").insert({ kind, sheet_name: name, header }).select("batch").single();
+      if (e1) throw e1;
+      for (let i = 0; i < recs.length; i += 1000) {
+        msg.textContent = "Uploading " + name + ": " + Math.min(i + 1000, recs.length).toLocaleString() + " of " + recs.length.toLocaleString() + " rows…";
+        $("prog").value = i / recs.length;
+        const chunk = recs.slice(i, i + 1000).map(x => ({ batch: b.batch, kind, code: x.code, d: x.d }));
+        let err;
+        for (let attempt = 0; attempt < 3; attempt++) { ({ error: err } = await sb.from("src_rows").insert(chunk)); if (!err) break; await new Promise(r => setTimeout(r, 2000)); }
+        if (err) throw new Error(name + ": upload stopped at row " + i + " (" + err.message + "). The previous data is still live; try again.");
+      }
+      const { error: e3 } = await sb.rpc("activate_batch", { p_batch: b.batch });
+      if (e3) throw e3;
+      done.push(name + " (" + recs.length.toLocaleString() + " rows)");
+    }
+    msg.textContent = "Done. Now live: " + done.join(", ") + "."; msg.className = "ok";
+  } catch (err) {
+    msg.textContent = (done.length ? "Uploaded: " + done.join(", ") + ". " : "") + "Error: " + (err.message || err); msg.className = "err";
+  } finally {
+    show($("prog"), false); $("file").disabled = false; $("doUpload").disabled = false; loadMeta();
+  }
+});
+
+// ---------- Users ----------
+async function callUsers(body) {
+  const { data, error } = await sb.functions.invoke("manage-users", { body });
+  if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch (_) {} throw new Error(m); }
+  return data;
+}
+async function loadUsers() {
+  const { data, error } = await sb.from("app_users").select("email,is_admin,added_at").order("email");
+  if (error) { $("userList").textContent = error.message; return; }
+  const t = table(["Email", "Role", "Added", ""], []);
+  for (const u of data) {
+    const rm = el("button", { class: "btn sec" }, "Remove access");
+    if (u.email === me.toLowerCase()) rm.disabled = true;
+    rm.addEventListener("click", async () => {
+      if (!confirm("Remove access for " + u.email + "?")) return;
+      try { await callUsers({ action: "remove", email: u.email }); loadUsers(); } catch (e) { alert(e.message); }
+    });
+    t.append(el("tr", null, el("td", null, u.email), el("td", null, u.is_admin ? "Admin" : "Viewer"), el("td", null, new Date(u.added_at).toLocaleDateString()), el("td", null, rm)));
+  }
+  $("userList").replaceChildren(t);
+}
+$("addUser").addEventListener("submit", async e => {
+  e.preventDefault(); const m = $("userMsg"); m.className = ""; m.textContent = "Creating…";
+  try {
+    await callUsers({ action: "create", email: $("nuEmail").value, password: $("nuPw").value, is_admin: $("nuAdmin").checked });
+    m.textContent = "Login created for " + $("nuEmail").value + "."; m.className = "ok";
+    $("nuEmail").value = ""; $("nuPw").value = ""; $("nuAdmin").checked = false; loadUsers();
+  } catch (err) { m.textContent = err.message; m.className = "err"; }
+});
+
+// ---------- Password ----------
+$("pwForm").addEventListener("submit", async e => {
+  e.preventDefault(); const m = $("pwMsg"); m.className = "";
+  if ($("np1").value !== $("np2").value) { m.textContent = "The two passwords are different."; m.className = "err"; return; }
+  const { error } = await sb.auth.updateUser({ password: $("np1").value });
+  if (error) { m.textContent = error.message; m.className = "err"; return; }
+  m.textContent = "Password changed."; m.className = "ok"; $("np1").value = ""; $("np2").value = "";
+});
+
+start();
+</script>
+</body>
+</html>
