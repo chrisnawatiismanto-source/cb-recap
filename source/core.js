@@ -187,6 +187,12 @@
     return (r.code + "_" + r.docName + "_" + stamp(dt)).replace(/[\\/:*?"<>|]/g, "").trim().slice(0, 150) + ".xlsx";
   }
 
+  // GRAND TOTAL row for the pemakaian sheet: sums of the amount columns.
+  function pemTotal(pem) {
+    const sumCols = new Set(["Quantity", "Total", "Discount", "Before Tax", "saldo cb"]);
+    return PEM_HDR.map((h, j) => j === 0 ? "GRAND TOTAL" : sumCols.has(h) ? pem.reduce((a, r) => a + num(r[j]), 0) : undefined);
+  }
+
   // Excel workbook (values only) with the same three sheets as the macro.
   function toWorkbook(XLSX, r, dt) {
     const dateRow = row => row.map(v => isDate(v) ? new Date(v + "T00:00:00Z") : v);
@@ -206,8 +212,13 @@
     } else S.push([`Invoice offset (${offName})`, 0]);
     S.push([], ["D. SALDO"], ["Net up to 31 Dec 2020", r.net], ["+ Pemakaian", r.gt], ["- Payment", -r.payTot], ["- Invoice offset", -r.offTot], ["SALDO", r.saldo], []);
     const chkName = r.sheets.CHK || "CHKBUD";
-    S.push([`E. CROSS CHECK (${chkName})`]);
-    if (r.chkCount) {
+    if (r.live) {
+      S.push(["E. CROSS CHECK (CHKBUD calculated live from the current data)"],
+        ["Available (Sisa budget yg bisa dipakai)", r.live.avail], ["Unavailable (Total unavailable)", r.live.unav],
+        ["Available + Unavailable", r.live.avail + r.live.unav], ["Difference (SALDO - Available - Unavailable)", r.saldo - r.live.avail - r.live.unav]);
+      S.push([`Uploaded ${chkName}: Available`, r.chkCount ? r.avail : undefined], [`Uploaded ${chkName}: Unavailable`, r.chkCount ? r.unav : undefined]);
+    } else S.push([`E. CROSS CHECK (${chkName})`]);
+    if (r.live) {} else if (r.chkCount) {
       S.push(["Available (Sisa budget yg bisa dipakai)", r.avail], ["Unavailable (Total unavailable)", r.unav],
         ["Available + Unavailable", r.avail + r.unav], ["Difference (SALDO - Available - Unavailable)", r.diff]);
       if (r.chkCount > 1) S.push([`Note: code appears ${r.chkCount} times in ${chkName}; amounts summed`]);
@@ -219,12 +230,56 @@
     XLSX.utils.book_append_sheet(wb, s, "Summary");
     const payTotRow = new Array(16).fill(undefined); payTotRow[0] = "GRAND TOTAL"; if (r.payAmtCol >= 0) payTotRow[r.payAmtCol] = r.payTot;
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([r.payHdr, ...r.payRows.map(dateRow), payTotRow], opts), "Payment");
-    const pemWs = XLSX.utils.aoa_to_sheet([PEM_HDR, ...r.pem.map(dateRow)], opts);
+    const pemWs = XLSX.utils.aoa_to_sheet([PEM_HDR, ...r.pem.map(dateRow), pemTotal(r.pem)], opts);
     const rc = PEM_HDR.indexOf("cb rate %");
     for (let i = 1; i <= r.pem.length; i++) { const cell = pemWs[XLSX.utils.encode_cell({ r: i, c: rc })]; if (cell && cell.t === "n") cell.z = "0.00%"; }
     XLSX.utils.book_append_sheet(wb, pemWs, "pemakaian");
     return wb;
   }
 
-  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toWorkbook, fileName, PEM_HDR, normCode };
+  // Live CHKBUD, same formulas as the CHKBUD sheet: parts = saldo_parts() rows {code, item, amt}.
+  function chkbudRow(m, years) {
+    const g = k => m.get(k) || 0;
+    const a1 = g("available18-20"), a2 = g("available21-22"), ap = g("available penagihan2020") + g("available penagihan2021") + g("available penagihan2022");
+    let pay22 = 0; for (const [k, v] of m) { const y = /^pay(\d{4})$/.exec(k); if (y && +y[1] <= 2022) pay22 += v; }
+    let sisa = a1 + a2 + ap - pay22;
+    const cells = [a1, a2, ap, a1 + a2 + ap, pay22, sisa];
+    for (const y of years) { const av = g("available" + y), apy = g("available penagihan" + y), t = sisa + av + apy, py = g("pay" + y); sisa = t - py; cells.push(av, apy, t, py, sisa); }
+    const off = g("offset"), avail = sisa - off, uns = years.map(y => g("unavailable" + y)), up = g("unavailable penagihan");
+    const unav = uns.reduce((a, v) => a + v, 0) + up;
+    cells.push(off, avail, ...uns, up, unav, sisa + unav);
+    return { cells, avail, unav };
+  }
+  function chkbudYears(parts, thisYear) {
+    let maxY = thisYear;
+    for (const p of parts) { const y = /(\d{4})$/.exec(p.item || ""); if (y && +y[1] > maxY && +y[1] < 2100) maxY = +y[1]; }
+    const years = []; for (let y = 2023; y <= maxY; y++) years.push(y);
+    return years;
+  }
+  function chkbudMap(parts) {
+    const by = new Map();
+    for (const p of parts) { if (!p.code) continue; const m = by.get(p.code) || new Map(); by.set(p.code, m); m.set(p.item, (m.get(p.item) || 0) + Number(p.amt)); }
+    return by;
+  }
+  // uploaded: Map code -> {name, avail, unav} from the uploaded CHKBUD sheet; names: Map code -> doctor name.
+  function chkbud(parts, names, uploaded, thisYear) {
+    const years = chkbudYears(parts, thisYear), by = chkbudMap(parts);
+    for (const c of uploaded.keys()) if (!by.has(c)) by.set(c, new Map());
+    const head = ["Doctor Code", "Doctor Name", "available18-20", "available21-22", "available penagihan 20-22", "Total saldo available", "Payment sd 31Dec22", "Sisa saldo available per 31 Dec22"];
+    for (const y of years) head.push("available" + y, "available penagihan" + y, "Total available " + y, "Payment " + y, "Sisa saldo available " + y);
+    head.push("OS AR (inv pribadi Doctor)", "Sisa budget yg bisa dipakai", ...years.map(y => "unavailable" + y), "unavailable penagihan", "Total unavailable", "Total Saldo (avail+unavail)",
+      "Uploaded CHKBUD: Sisa budget", "Uploaded CHKBUD: Total unavailable", "Difference vs uploaded CHKBUD");
+    const rows = [...by.keys()].sort().map(code => {
+      const r = chkbudRow(by.get(code), years), u = uploaded.get(code);
+      const name = (u && u.name) || names.get(code) || "";
+      return { code, cells: [code, name, ...r.cells, u ? u.avail : null, u ? u.unav : null, u ? (r.avail - u.avail) + (r.unav - u.unav) : null] };
+    });
+    return { head, rows, years };
+  }
+  function chkbudOne(parts, code, thisYear) {
+    const m = chkbudMap(parts.filter(p => p.code === code)).get(code);
+    return m ? chkbudRow(m, chkbudYears(parts, thisYear)) : { avail: 0, unav: 0 };
+  }
+
+  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toWorkbook, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
 })(typeof window !== "undefined" ? window : globalThis);

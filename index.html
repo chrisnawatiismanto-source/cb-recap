@@ -54,6 +54,7 @@
     <h1>CB Recap</h1>
     <nav>
       <button data-tab="recap" class="on">Doctor recap</button>
+      <button data-tab="saldo">Saldo all doctors</button>
       <button data-tab="upload" class="admin">Monthly upload</button>
       <button data-tab="data" class="admin">Edit data</button>
       <button data-tab="history" class="admin">Change history</button>
@@ -78,6 +79,20 @@
       <div id="recapOut"></div>
     </section>
 
+    <section id="tab-saldo" class="hidden">
+      <div class="card">
+        <h2>Saldo all doctors (CHKBUD, calculated live from the current data)</h2>
+        <div class="row">
+          <input id="sQ" type="text" placeholder="Filter: doctor code or name" aria-label="Filter doctors">
+          <label class="row" style="margin:0"><input type="checkbox" id="sDiff"> Only doctors that differ from the uploaded CHKBUD</label>
+          <button class="btn sec" type="button" id="sReload">Refresh</button>
+          <button class="btn sec" type="button" id="sDl" disabled>Download Excel</button>
+        </div>
+        <p id="sMsg" class="muted" role="status"></p>
+        <div id="sOut" class="scroll"></div>
+      </div>
+    </section>
+
     <section id="tab-upload" class="hidden">
       <div class="card">
         <h2>Monthly upload</h2>
@@ -100,6 +115,7 @@
           <button class="btn" type="submit">Search</button>
           <button class="btn sec" type="button" id="dAdd">Add a row</button>
           <button class="btn sec" type="button" id="dExport">Export to Excel</button>
+          <button class="btn sec hidden" type="button" id="dDelSel">Delete selected</button>
         </form>
         <p id="dMsg" class="muted" role="status"></p>
         <p id="recalcBox" class="hidden"><span class="err">Linked invoices could not be recalculated. </span><button class="btn" type="button" id="doRecalc">Recalculate invoices now</button></p>
@@ -376,6 +392,12 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     return (r.code + "_" + r.docName + "_" + stamp(dt)).replace(/[\\/:*?"<>|]/g, "").trim().slice(0, 150) + ".xlsx";
   }
 
+  // GRAND TOTAL row for the pemakaian sheet: sums of the amount columns.
+  function pemTotal(pem) {
+    const sumCols = new Set(["Quantity", "Total", "Discount", "Before Tax", "saldo cb"]);
+    return PEM_HDR.map((h, j) => j === 0 ? "GRAND TOTAL" : sumCols.has(h) ? pem.reduce((a, r) => a + num(r[j]), 0) : undefined);
+  }
+
   // Excel workbook (values only) with the same three sheets as the macro.
   function toWorkbook(XLSX, r, dt) {
     const dateRow = row => row.map(v => isDate(v) ? new Date(v + "T00:00:00Z") : v);
@@ -395,8 +417,13 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     } else S.push([`Invoice offset (${offName})`, 0]);
     S.push([], ["D. SALDO"], ["Net up to 31 Dec 2020", r.net], ["+ Pemakaian", r.gt], ["- Payment", -r.payTot], ["- Invoice offset", -r.offTot], ["SALDO", r.saldo], []);
     const chkName = r.sheets.CHK || "CHKBUD";
-    S.push([`E. CROSS CHECK (${chkName})`]);
-    if (r.chkCount) {
+    if (r.live) {
+      S.push(["E. CROSS CHECK (CHKBUD calculated live from the current data)"],
+        ["Available (Sisa budget yg bisa dipakai)", r.live.avail], ["Unavailable (Total unavailable)", r.live.unav],
+        ["Available + Unavailable", r.live.avail + r.live.unav], ["Difference (SALDO - Available - Unavailable)", r.saldo - r.live.avail - r.live.unav]);
+      S.push([`Uploaded ${chkName}: Available`, r.chkCount ? r.avail : undefined], [`Uploaded ${chkName}: Unavailable`, r.chkCount ? r.unav : undefined]);
+    } else S.push([`E. CROSS CHECK (${chkName})`]);
+    if (r.live) {} else if (r.chkCount) {
       S.push(["Available (Sisa budget yg bisa dipakai)", r.avail], ["Unavailable (Total unavailable)", r.unav],
         ["Available + Unavailable", r.avail + r.unav], ["Difference (SALDO - Available - Unavailable)", r.diff]);
       if (r.chkCount > 1) S.push([`Note: code appears ${r.chkCount} times in ${chkName}; amounts summed`]);
@@ -408,14 +435,58 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     XLSX.utils.book_append_sheet(wb, s, "Summary");
     const payTotRow = new Array(16).fill(undefined); payTotRow[0] = "GRAND TOTAL"; if (r.payAmtCol >= 0) payTotRow[r.payAmtCol] = r.payTot;
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([r.payHdr, ...r.payRows.map(dateRow), payTotRow], opts), "Payment");
-    const pemWs = XLSX.utils.aoa_to_sheet([PEM_HDR, ...r.pem.map(dateRow)], opts);
+    const pemWs = XLSX.utils.aoa_to_sheet([PEM_HDR, ...r.pem.map(dateRow), pemTotal(r.pem)], opts);
     const rc = PEM_HDR.indexOf("cb rate %");
     for (let i = 1; i <= r.pem.length; i++) { const cell = pemWs[XLSX.utils.encode_cell({ r: i, c: rc })]; if (cell && cell.t === "n") cell.z = "0.00%"; }
     XLSX.utils.book_append_sheet(wb, pemWs, "pemakaian");
     return wb;
   }
 
-  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toWorkbook, fileName, PEM_HDR, normCode };
+  // Live CHKBUD, same formulas as the CHKBUD sheet: parts = saldo_parts() rows {code, item, amt}.
+  function chkbudRow(m, years) {
+    const g = k => m.get(k) || 0;
+    const a1 = g("available18-20"), a2 = g("available21-22"), ap = g("available penagihan2020") + g("available penagihan2021") + g("available penagihan2022");
+    let pay22 = 0; for (const [k, v] of m) { const y = /^pay(\d{4})$/.exec(k); if (y && +y[1] <= 2022) pay22 += v; }
+    let sisa = a1 + a2 + ap - pay22;
+    const cells = [a1, a2, ap, a1 + a2 + ap, pay22, sisa];
+    for (const y of years) { const av = g("available" + y), apy = g("available penagihan" + y), t = sisa + av + apy, py = g("pay" + y); sisa = t - py; cells.push(av, apy, t, py, sisa); }
+    const off = g("offset"), avail = sisa - off, uns = years.map(y => g("unavailable" + y)), up = g("unavailable penagihan");
+    const unav = uns.reduce((a, v) => a + v, 0) + up;
+    cells.push(off, avail, ...uns, up, unav, sisa + unav);
+    return { cells, avail, unav };
+  }
+  function chkbudYears(parts, thisYear) {
+    let maxY = thisYear;
+    for (const p of parts) { const y = /(\d{4})$/.exec(p.item || ""); if (y && +y[1] > maxY && +y[1] < 2100) maxY = +y[1]; }
+    const years = []; for (let y = 2023; y <= maxY; y++) years.push(y);
+    return years;
+  }
+  function chkbudMap(parts) {
+    const by = new Map();
+    for (const p of parts) { if (!p.code) continue; const m = by.get(p.code) || new Map(); by.set(p.code, m); m.set(p.item, (m.get(p.item) || 0) + Number(p.amt)); }
+    return by;
+  }
+  // uploaded: Map code -> {name, avail, unav} from the uploaded CHKBUD sheet; names: Map code -> doctor name.
+  function chkbud(parts, names, uploaded, thisYear) {
+    const years = chkbudYears(parts, thisYear), by = chkbudMap(parts);
+    for (const c of uploaded.keys()) if (!by.has(c)) by.set(c, new Map());
+    const head = ["Doctor Code", "Doctor Name", "available18-20", "available21-22", "available penagihan 20-22", "Total saldo available", "Payment sd 31Dec22", "Sisa saldo available per 31 Dec22"];
+    for (const y of years) head.push("available" + y, "available penagihan" + y, "Total available " + y, "Payment " + y, "Sisa saldo available " + y);
+    head.push("OS AR (inv pribadi Doctor)", "Sisa budget yg bisa dipakai", ...years.map(y => "unavailable" + y), "unavailable penagihan", "Total unavailable", "Total Saldo (avail+unavail)",
+      "Uploaded CHKBUD: Sisa budget", "Uploaded CHKBUD: Total unavailable", "Difference vs uploaded CHKBUD");
+    const rows = [...by.keys()].sort().map(code => {
+      const r = chkbudRow(by.get(code), years), u = uploaded.get(code);
+      const name = (u && u.name) || names.get(code) || "";
+      return { code, cells: [code, name, ...r.cells, u ? u.avail : null, u ? u.unav : null, u ? (r.avail - u.avail) + (r.unav - u.unav) : null] };
+    });
+    return { head, rows, years };
+  }
+  function chkbudOne(parts, code, thisYear) {
+    const m = chkbudMap(parts.filter(p => p.code === code)).get(code);
+    return m ? chkbudRow(m, chkbudYears(parts, thisYear)) : { avail: 0, unav: 0 };
+  }
+
+  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toWorkbook, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
 <script>
@@ -429,7 +500,7 @@ const ISO = /^(\d{4})-(\d\d)-(\d\d)$/;
 const dmy = v => { const m = ISO.exec(v); return m ? m[3] + "-" + MONS[+m[2] - 1] + "-" + m[1].slice(2) : v; };
 const stampText = t => { const d = new Date(t), p = n => String(n).padStart(2, "0"); return p(d.getDate()) + "-" + MONS[d.getMonth()] + "-" + String(d.getFullYear()).slice(2) + " " + p(d.getHours()) + ":" + p(d.getMinutes()); };
 const showVal = v => v == null ? "" : dmy(String(v));
-const fmt = v => (v == null || v === "") ? "" : (typeof v === "number" ? (v + 0).toLocaleString("en-US", { maximumFractionDigits: Math.abs(v) < 10 ? 4 : 0 }) : dmy(String(v)));
+const fmt = v => (v == null || v === "") ? "" : (typeof v === "number" ? (Math.abs(v) < 1e-6 ? 0 : v).toLocaleString("en-US", { maximumFractionDigits: Math.abs(v) < 10 ? 4 : 0 }) : dmy(String(v)));
 const show = (el, on) => el.classList.toggle("hidden", !on);
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -506,11 +577,64 @@ $("loginForm").addEventListener("submit", async e => {
 $("logout").addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
-  for (const t of ["recap", "upload", "data", "history", "users", "account"]) show($("tab-" + t), t === b.dataset.tab);
+  for (const t of ["recap", "saldo", "upload", "data", "history", "users", "account"]) show($("tab-" + t), t === b.dataset.tab);
   if (b.dataset.tab === "users") loadUsers();
   if (b.dataset.tab === "upload") loadMeta();
   if (b.dataset.tab === "history") loadHistory();
+  if (b.dataset.tab === "saldo" && !saldo) loadSaldo();
 }));
+
+// ---------- Live CHKBUD ----------
+let partsCache = null, saldo = null;
+async function getParts() {
+  if (!partsCache) partsCache = await all(() => sb.rpc("saldo_parts"));
+  return partsCache;
+}
+function dataChanged() { partsCache = null; saldo = null; }
+// All live rows of one table (d merged with formula results).
+async function kindRows(kind) {
+  const { data: bs, error } = await sb.from("batches").select("batch").eq("kind", kind).eq("active", true);
+  if (error) throw error;
+  if (!bs.length) return [];
+  return all(() => sb.from("rows").select("id,d,c,o,code").eq("kind", kind).in("batch", bs.map(b => b.batch)).order("id"));
+}
+async function loadSaldo() {
+  $("sMsg").textContent = "Calculating all doctors…"; $("sDl").disabled = true;
+  try {
+    const [parts, docs, chk] = await Promise.all([getParts(), kindRows("DOCNAME"), kindRows("CHK")]);
+    const names = new Map(docs.map(r => [CB.normCode(r.d.Code), r.d.Name]));
+    const up = new Map();
+    for (const r of chk) {
+      if (!r.code || r.code === "TOTAL") continue;
+      const u = up.get(r.code) || { name: r.d["Doctor Name"], avail: 0, unav: 0 };
+      u.avail += +r.d["Sisa budget yg bisa dipakai"] || 0; u.unav += +r.d["Total unavailable"] || 0; up.set(r.code, u);
+    }
+    saldo = CB.chkbud(parts, names, up, new Date().getFullYear());
+    renderSaldo(); $("sDl").disabled = false;
+  } catch (e) { $("sMsg").textContent = "Error: " + (e.message || e); }
+}
+function saldoRows() {
+  const q = $("sQ").value.trim().toLowerCase(), only = $("sDiff").checked, last = saldo.head.length - 1;
+  return saldo.rows.filter(r => (!q || (r.cells[0] + " " + r.cells[1]).toLowerCase().includes(q)) && (!only || r.cells[last] == null || Math.abs(r.cells[last]) >= 1));
+}
+function saldoTotal(rows) { return saldo.head.map((h, j) => j === 0 ? "TOTAL" : j === 1 ? rows.length + " doctors" : rows.reduce((a, r) => a + (typeof r.cells[j] === "number" ? r.cells[j] : 0), 0)); }
+function renderSaldo() {
+  const rows = saldoRows(), LIM = 300, last = saldo.head.length - 1;
+  const diffs = saldo.rows.filter(r => r.cells[last] != null && Math.abs(r.cells[last]) >= 1).length;
+  $("sMsg").textContent = saldo.rows.length.toLocaleString() + " doctors. " + (diffs ? diffs + " differ from the uploaded CHKBUD (usually because of edits made in this app)." : "All match the uploaded CHKBUD.") + (rows.length > LIM ? " Showing the first " + LIM + "; the Excel download has all of them." : "");
+  $("sOut").replaceChildren(table(saldo.head, [...rows.slice(0, LIM).map(r => ({ cells: r.cells, cls: r.cells[last] != null && Math.abs(r.cells[last]) >= 1 ? "flag" : "" })), { cells: saldoTotal(rows), cls: "tot" }]));
+}
+$("sQ").addEventListener("input", () => saldo && renderSaldo());
+$("sDiff").addEventListener("change", () => saldo && renderSaldo());
+$("sReload").addEventListener("click", () => { dataChanged(); loadSaldo(); });
+$("sDl").addEventListener("click", () => {
+  const rows = saldoRows(), wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([saldo.head, ...rows.map(r => r.cells), saldoTotal(rows)]);
+  ws["!cols"] = saldo.head.map((h, j) => ({ wch: j < 2 ? 28 : 16 }));
+  XLSX.utils.book_append_sheet(wb, ws, "CHKBUD live");
+  const n = new Date(), p = x => String(x).padStart(2, "0");
+  XLSX.writeFile(wb, "CHKBUD live " + p(n.getDate()) + "-" + MONS[n.getMonth()] + "-" + String(n.getFullYear()).slice(2) + ".xlsx");
+});
 
 // ---------- Recap ----------
 $("recapForm").addEventListener("submit", async e => {
@@ -522,6 +646,7 @@ $("recapForm").addEventListener("submit", async e => {
     const recs = (await all(() => sb.rpc("doctor_rows2", { p_code: code })))
       .map(x => ({ kind: x.kind, d: CB.asArray(x.kind, x.d, meta) })).filter(x => x.d);
     const r = CB.recap(code, recs, meta);
+    r.live = CB.chkbudOne(await getParts(), code, new Date().getFullYear());
     if (!recs.length) { $("recapMsg").textContent = "Doctor Code " + code + " was not found in any data."; return; }
     lastRecap = r; $("dl").disabled = false; $("recapMsg").textContent = "";
     renderRecap(r);
@@ -544,8 +669,14 @@ function renderRecap(r) {
     { cells: ["SALDO", r.saldo], cls: "tot" },
   ], { cls: "kv" }));
   if (!r.has1820) head.append(el("p", { class: "muted" }, "No invoices before 2021; the net is payments up to 31 Dec 2020 only."));
-  const chk = el("div", { class: "card" }, el("h2", null, "E. Cross check (" + (r.sheets.CHK || "CHKBUD") + ")"));
-  if (r.chkCount) {
+  const chk = el("div", { class: "card" }, el("h2", null, "E. Cross check (CHKBUD calculated live from the current data)"));
+  if (r.live) {
+    const diff = r.saldo - r.live.avail - r.live.unav, bad = Math.abs(diff) >= 1;
+    chk.append(table(null, [["Available (Sisa budget yg bisa dipakai)", r.live.avail], ["Unavailable (Total unavailable)", r.live.unav], ["Available + Unavailable", r.live.avail + r.live.unav],
+      { cells: ["Difference (SALDO - Available - Unavailable)", diff], cls: bad ? "flag" : "" }], { cls: "kv" }));
+    chk.append(el("p", { class: bad ? "err" : "ok" }, bad ? "SALDO does not match the live CHKBUD." : "SALDO matches the live CHKBUD."));
+    chk.append(el("p", { class: "muted" }, r.chkCount ? "Uploaded " + (r.sheets.CHK || "CHKBUD") + ": available " + fmt(r.avail) + ", unavailable " + fmt(r.unav) + "." : "Not in the uploaded " + (r.sheets.CHK || "CHKBUD") + "."));
+  } else if (r.chkCount) {
     const diffRow = { cells: ["Difference (SALDO - Available - Unavailable)", r.diff], cls: Math.abs(r.diff) >= 1 ? "flag" : "" };
     chk.append(table(null, [["Available (Sisa budget yg bisa dipakai)", r.avail], ["Unavailable (Total unavailable)", r.unav], ["Available + Unavailable", r.avail + r.unav], diffRow], { cls: "kv" }));
     chk.append(el("p", { class: Math.abs(r.diff) >= 1 ? "err" : "ok" }, Math.abs(r.diff) >= 1 ? "SALDO does not match CHKBUD." : "SALDO matches CHKBUD."));
@@ -562,7 +693,7 @@ function renderRecap(r) {
   const pay = el("div", { class: "card" }, el("h2", null, "Payment (" + r.payRows.length + " rows, CB Date from 1 Jan 2021)"),
     el("div", { class: "scroll" }, table(r.payHdr, [...r.payRows.slice(0, LIM), { cells: payTotRow, cls: "tot" }])));
   const pem = el("div", { class: "card" }, el("h2", null, "pemakaian (" + r.pem.length + " rows)"),
-    el("div", { class: "scroll" }, table(CB.PEM_HDR, r.pem.slice(0, LIM))));
+    el("div", { class: "scroll" }, table(CB.PEM_HDR, [...r.pem.slice(0, LIM), { cells: CB.pemTotal(r.pem), cls: "tot" }])));
   if (r.payRows.length > LIM || r.pem.length > LIM) pem.append(el("p", { class: "muted" }, "Showing the first " + LIM + " rows; the Excel download has all of them."));
   out.replaceChildren(head, chk, piv, off, pay, pem);
 }
@@ -636,7 +767,7 @@ $("doUpload").addEventListener("click", async () => {
     for (const k of changed) for (const t of (DEPS[k] || [])) if (!picked.some(p => CB.kindOf(p.name) === t && order.indexOf(t) > order.indexOf(k))) need.add(t);
     await recalc([...need], m => { msg.textContent = m; });
     await sb.rpc("refresh_stats");   // only speeds up later uploads; ignore a failure
-    msg.textContent = "Done. Now live: " + done.join(", ") + "."; msg.className = "ok";
+    msg.textContent = "Done. Now live: " + done.join(", ") + "."; msg.className = "ok"; dataChanged();
   } catch (err) {
     msg.textContent = (done.length ? "Uploaded: " + done.join(", ") + ". " : "") + "Error: " + (err.message || err); msg.className = "err";
   } finally {
@@ -730,19 +861,45 @@ function keyCols(kind) {
     PAY: ["CB No", "CB Date", "Doctor Code", "Doctor Name", "Amount"], OFF: ["Invoice No", "Doctor Code", "Amount"],
     CHK: ["Doctor Code", "Doctor Name", "Sisa budget yg bisa dipakai", "Total unavailable"] }[kind] || null;
 }
+let selected = () => [];
+$("dDelSel").addEventListener("click", async () => {
+  const rows = selected(); if (!rows.length) return;
+  if (!confirm("Delete " + rows.length + " rows? You can undo each one from Change history.")) return;
+  const kind = rows[0].kind; $("dDelSel").disabled = true;
+  try {
+    for (let i = 0; i < rows.length; i += 100) {
+      $("dMsg").textContent = "Deleting " + Math.min(i + 100, rows.length) + " of " + rows.length + "…";
+      const { error } = await sb.from("rows").delete().in("id", rows.slice(i, i + 100).map(r => r.id));
+      if (error) throw error;
+    }
+    await afterChange(kind, rows.map(r => r.d));
+  } catch (e) { $("dMsg").textContent = "Error: " + (e.message || e); }
+  finally { $("dDelSel").disabled = false; }
+});
 $("searchForm").addEventListener("submit", async e => {
   e.preventDefault(); const kind = $("dKind").value; $("dMsg").textContent = "Searching…"; show($("editCard"), false);
   const { data, error } = await sb.rpc("search_rows", { p_kind: kind, p_q: $("dQ").value.trim() });
   if (error) { $("dMsg").textContent = "Error: " + error.message; return; }
   $("dMsg").textContent = data.length === 200 ? "Showing the first 200 matches; search more precisely to narrow down." : data.length + " rows found.";
   const cols = keyCols(kind) || (data[0] ? Object.keys(data[0].d).slice(0, 8) : []);
-  const t = table(["", "Row", ...cols], []);
+  const t = table(["", "", "Row", ...cols], []);
+  const allBox = el("input", { type: "checkbox", "aria-label": "Select all rows" });
+  t.firstChild.firstChild.append(allBox);
+  const boxes = [];
+  const sync = () => { const n = boxes.filter(b => b.box.checked).length; $("dDelSel").textContent = "Delete selected (" + n + ")"; show($("dDelSel"), n > 0); };
+  allBox.addEventListener("change", () => { boxes.forEach(b => { b.box.checked = allBox.checked; }); sync(); });
   for (const r of data) {
     const all = { ...r.d, ...r.c };
+    const box = el("input", { type: "checkbox", "aria-label": "Select row " + r.id });
+    box.addEventListener("change", sync); boxes.push({ box, r });
     const btn = el("button", { class: "btn sec", type: "button" }, "Edit");
     btn.addEventListener("click", () => openEdit(r));
-    t.append(el("tr", null, el("td", null, btn), el("td", null, r.id), ...cols.map(c => el("td", typeof all[c] === "number" ? { class: "n" } : null, fmtC(c, all[c]) + (r.o && c in r.o ? " ✎" : "")))));
+    const cp = el("button", { class: "btn sec", type: "button", title: "New row with these values" }, "Copy");
+    cp.addEventListener("click", () => openEdit(null, r.d));
+    t.append(el("tr", null, el("td", null, box), el("td", null, btn, " ", cp), el("td", null, r.id), ...cols.map(c => el("td", typeof all[c] === "number" ? { class: "n" } : null, fmtC(c, all[c]) + (r.o && c in r.o ? " ✎" : "")))));
   }
+  selected = () => boxes.filter(b => b.box.checked).map(b => b.r);
+  sync();
   $("dList").replaceChildren(t);
 });
 // Export every live row of the chosen table (filtered by the search box, same match rule as search_rows) to .xlsx.
@@ -770,7 +927,33 @@ $("dExport").addEventListener("click", async () => {
   XLSX.writeFile(wb, (((meta[kind] && meta[kind].sheet) || label) + (q ? " - " + q : "") + " " + new Date().toISOString().slice(0, 10)).replace(/[\\/?*:"<>|]/g, " ") + ".xlsx");
   $("dMsg").textContent = out.length.toLocaleString() + " rows exported.";
 });
-function openEdit(r) {
+// Small lookup tables: offer earlier values while typing, and fill linked columns (e.g. Doctor Code -> Doctor Name).
+const SUGGEST = new Set(["CBRATE", "PENMAP", "PENFEE", "OMREQ", "DOCNAME"]);
+const PAIRS = { "Customer Code": ["ShipTo", "Ship To", "Customer Name"], "CustomerCode": ["ShipTo", "Customer Name"], "Doctor Code": ["Doctor Name", "Doctor"], "DoctorCode": ["Doctor", "Doctor Name"], "OMCode Penagihan": ["OMName Penagihan"] };
+const lookupCache = {};
+async function addSuggestions(kind, inputs) {
+  if (!SUGGEST.has(kind)) return;
+  if (!lookupCache[kind]) lookupCache[kind] = await kindRows(kind);
+  const rows = lookupCache[kind];
+  const names = lookupCache.DOCNAME || (lookupCache.DOCNAME = await kindRows("DOCNAME"));
+  for (const [c, inp] of Object.entries(inputs)) {
+    const vals = [...new Set(rows.map(r => r.d[c]).filter(v => v != null && v !== "").map(v => valC(c, v)))].slice(0, 3000);
+    const id = "dl-" + kind + "-" + c.replace(/\W/g, "_");
+    const list = el("datalist", { id }); list.append(...vals.map(v => el("option", { value: v })));
+    inp.after(list); inp.setAttribute("list", id); inp.setAttribute("autocomplete", "off");
+    if (PAIRS[c]) inp.addEventListener("change", () => {
+      const v = inp.value.trim().toLowerCase(); if (!v) return;
+      const hit = rows.find(r => String(r.d[c] ?? "").toLowerCase() === v);
+      for (const t of PAIRS[c]) {
+        if (!inputs[t] || inputs[t].value.trim()) continue;
+        let fill = hit && hit.d[t];
+        if (fill == null && /doctor/i.test(c)) { const n = names.find(r => String(r.d.Code ?? "").toLowerCase() === v); fill = n && n.d.Name; }
+        if (fill != null) inputs[t].value = valC(t, fill);
+      }
+    });
+  }
+}
+function openEdit(r, prefill) {
   const kind = r ? r.kind : $("dKind").value;
   const formula = new Set(CB.FORMULA[kind] || []);
   if (kind === "PEN") formula.add("OMCode Penagihan");
@@ -781,7 +964,7 @@ function openEdit(r) {
   const t = table(["Column", "Value"], []);
   for (const c of cols) {
     if (formula.has(c) && kind !== "PEN") continue;
-    const inp = el("input", { type: "text", "aria-label": c, value: valC(c, r ? r.d[c] : null), placeholder: DATECOL.test(c) ? "dd-mmm-yy" : null });
+    const inp = el("input", { type: "text", "aria-label": c, value: valC(c, r ? r.d[c] : prefill ? prefill[c] : null), placeholder: DATECOL.test(c) ? "dd-mmm-yy" : null });
     editing.inputs[c] = inp;
     t.append(el("tr", null, el("td", null, kind === "PEN" && c === "OMCode Penagihan" ? c + " (used when no cbratepenagihan1 match)" : c), el("td", null, inp)));
   }
@@ -795,14 +978,17 @@ function openEdit(r) {
   }
   $("editForm").replaceChildren(t); $("eMsg").textContent = ""; $("eMsg").className = "";
   show($("eDel"), !!r); show($("editCard"), true); $("editCard").scrollIntoView({ behavior: "smooth" });
+  addSuggestions(kind, editing.inputs).catch(() => {});   // suggestions are a convenience; the form works without them
 }
 $("dAdd").addEventListener("click", () => {
   const kind = $("dKind").value;
   if (!meta[kind]) { $("dMsg").textContent = "Upload this table once before adding rows to it."; return; }
-  openEdit(null);
+  let last = null; try { last = JSON.parse(localStorage.getItem("cb-last-" + kind)); } catch (e) {}
+  openEdit(null, last);
 });
 $("eCancel").addEventListener("click", () => show($("editCard"), false));
 async function afterChange(kind, ds) {
+  dataChanged(); delete lookupCache[kind];
   if (LINKS[kind]) {
     try { await recalcLinked(kind, ds, m => { $("dMsg").textContent = m; }); }
     catch (e) { $("dMsg").textContent = "Saved, but recalculating failed: " + e.message; show($("recalcBox"), true); return; }
@@ -818,6 +1004,8 @@ $("eSave").addEventListener("click", async () => {
   const q = r ? sb.from("rows").update({ d, o }).eq("id", r.id) : sb.from("rows").insert({ batch: meta[kind].batch, kind, d });
   const { error } = await q;
   if (error) { m.textContent = "Error: " + error.message; m.className = "err"; return; }
+  if (!r) try { localStorage.setItem("cb-last-" + kind, JSON.stringify(d)); } catch (e) {}
+  delete lookupCache[kind];
   m.textContent = "Saved."; m.className = "ok"; show($("editCard"), false); afterChange(kind, [r && r.d, d]);
 });
 $("eDel").addEventListener("click", async () => {
@@ -848,6 +1036,7 @@ async function loadHistory() {
       if (!confirm("Undo this change?")) return;
       const { error } = await sb.rpc("restore_change", { p_id: ch.id });
       $("hMsg").textContent = error ? "Error: " + error.message : "Undone."; $("hMsg").className = error ? "err" : "ok";
+      if (!error) dataChanged();
       if (!error && LINKS[ch.kind]) {
         try { await recalcLinked(ch.kind, [ch.old && ch.old.d, ch.new && ch.new.d], m => { $("hMsg").textContent = m; }); $("hMsg").textContent = "Undone and recalculated."; }
         catch (e) { $("hMsg").textContent = "Undone, but recalculating failed: " + e.message + ". Use Recalculate in Edit data."; show($("recalcBox"), true); }
