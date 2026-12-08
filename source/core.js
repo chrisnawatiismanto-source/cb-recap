@@ -1,4 +1,4 @@
-// CB recap logic, ported from RekapCB_v2.bas. Runs in the browser and in Node (for checks).
+// CB recap logic, ported from RekapCB_v3.bas. Runs in the browser and in Node (for checks).
 (function (root) {
   'use strict';
 
@@ -14,14 +14,35 @@
 
   // Which stored dataset a sheet name feeds. Dated names are matched by pattern.
   const KINDS = [
+    { kind: "CBRATE", label: "CB rate (cb rate 2021-2023)", lookup: true, test: n => /^CB ?RATE \d/.test(n) },
+    { kind: "PENMAP", label: "OMCode Penagihan (cbratepenagihan1)", lookup: true, test: n => n === "CBRATEPENAGIHAN1" },
+    { kind: "PENFEE", label: "Fee Penagihan (cbratepenagihan2)", lookup: true, test: n => n === "CBRATEPENAGIHAN2" },
+    { kind: "OMREQ", label: "Doctor code requests (omcode-request)", lookup: true, test: n => /^OMCODE.*REQUEST/.test(n) },
+    { kind: "DOCNAME", label: "Doctor names (Doctorcode)", lookup: true, test: n => n === "DOCTORCODE" },
+    { kind: "PYLIST", label: "Payments received (PYLIST)", lookup: true, test: n => /^PYLIST/.test(n) },
     { kind: "INV1822", label: "Invoices 2018-2022", test: n => n === "INV18-22" },
     { kind: "INV2324", label: "Invoices 2023-2024", test: n => n === "INV23-24" },
     { kind: "INV", label: "Latest invoices (IN<date>)", test: n => /^IN\d\d[A-Z]{3}\d\d$/.test(n) },
     { kind: "PEN", label: "INV PENAGIHAN", test: n => n === "INV PENAGIHAN" },
-    { kind: "PAY", label: "Payments (2RlzCB)", test: n => /^2RLZCB /.test(n) },
+    { kind: "PAY", label: "CB payments (2RlzCB)", test: n => /^2RLZCB /.test(n) },
     { kind: "OFF", label: "Invoice offset", test: n => /^INVOFFSET-/.test(n) },
     { kind: "CHK", label: "Check budget (CHKBUD)", test: n => /^CHKBUD-/.test(n) },
   ];
+  // Columns the database calculates (like the Excel formulas); a file may or may not have them.
+  const FORMULA = {
+    INV: ["Doctor Code-fnl", "Doctor name-fnl", "cb rate %", "saldo cb", "py voucher", "py date", "status cb"],
+    INV2324: ["saldo cb", "py voucher", "py date", "status cb"],
+    PEN: ["Before tax (fnl)", "OMName Penagihan", "Fee %", "Fee cb", "status cb"],
+  };
+  // Columns kept per kind (null: all). Formula columns and these optional ones may be missing from a file.
+  const KEEP = {
+    INV1822: MAPS.INV1822, INV2324: [...MAPS.INV2324, "Doctor Code", "Doctor"], INV: [...MAPS.INV, "Doctor Code", "Doctor"],
+    PEN: [...MAPS.PEN, "BeforeTax", "cn-total", "cn-dpp", "DoctorCode", "Doctor"],
+    PYLIST: ["Inv No", "Payment Doc No", "Payment Date"],
+    OFF: ["Doctor Code", "Doctor Name", "Invoice No", "Invoice Date", "Amount"],
+    CHK: ["Doctor Code", "Doctor Name", "Sisa budget yg bisa dipakai", "Total unavailable"],
+  };
+  const OPTIONAL = { PEN: ["py voucher", "py date", "cn-total", "cn-dpp"], OFF: ["Doctor Name"] };
   function kindOf(name) {
     const n = String(name).trim().toUpperCase();
     const k = KINDS.find(k => k.test(n));
@@ -69,37 +90,30 @@
     return i;
   }
 
-  // Turn one sheet into stored records {code, d}. Only rows with a doctor code are kept.
-  function extract(kind, sheetName, header, rows) {
-    const out = [];
-    if (MAPS[kind]) {
-      const idx = MAPS[kind].map(n => colIdx(header, n, sheetName));
-      for (const r of rows) {
-        const code = normCode(r[idx[24]]);
-        if (code) out.push({ code, d: idx.map(i => r[i] ?? null) });
-      }
-    } else if (kind === "PAY") {
-      const c = colIdx(header, "Doctor Code", sheetName);
-      colIdx(header, "CB Date", sheetName); colIdx(header, "Amount", sheetName); colIdx(header, "Doctor Name", sheetName);
-      for (const r of rows) {
-        const code = normCode(r[c]);
-        if (code) out.push({ code, d: r.slice(0, 16).map(v => v ?? null) });
-      }
-    } else if (kind === "OFF") {
-      const c = colIdx(header, "Doctor Code", sheetName), ci = colIdx(header, "Invoice No", sheetName),
-        cd = colIdx(header, "Invoice Date", sheetName), ca = colIdx(header, "Amount", sheetName);
-      for (const r of rows) {
-        const code = normCode(r[c]);
-        if (code) out.push({ code, d: [r[ci] ?? null, r[cd] ?? null, num(r[ca])] });
-      }
-    } else if (kind === "CHK") {
-      const ca = colIdx(header, "Sisa budget yg bisa dipakai", sheetName), cu = colIdx(header, "Total unavailable", sheetName);
-      for (const r of rows) {
-        const code = normCode(r[0]);
-        if (code) out.push({ code, d: [txt(r[1]), num(r[ca]), num(r[cu])] });
-      }
-    }
-    return out;
+  // Turn one sheet into stored rows: one object per row, keyed by column name.
+  function toObjects(kind, sheetName, header, rows) {
+    let cols;
+    if (kind === "PAY") {
+      for (const n of ["Doctor Code", "CB Date", "Amount", "Doctor Name"]) colIdx(header, n, sheetName);
+      cols = header.slice(0, 16).map((h, i) => [h, i]).filter(([h]) => h);
+    } else if (KEEP[kind]) {
+      const opt = new Set([...(FORMULA[kind] || []), ...(OPTIONAL[kind] || [])]);
+      cols = [...new Set(KEEP[kind])].map(n => {
+        const i = header.findIndex(h => h.toLowerCase() === n.toLowerCase());
+        if (i < 0 && !opt.has(n)) throw new Error(`Column '${n}' not found in sheet ${sheetName}.`);
+        return [n, i];
+      }).filter(([, i]) => i >= 0);
+    } else cols = header.map((h, i) => [h, i]).filter(([h]) => h);
+    return rows.map(r => Object.fromEntries(cols.map(([n, i]) => [n, r[i] ?? null])));
+  }
+  // Stored row (sheet + formula columns) -> the array shape recap() works on.
+  function asArray(kind, o, meta) {
+    const get = n => o[n] ?? null;
+    if (MAPS[kind]) return MAPS[kind].map(get);
+    if (kind === "PAY") return ((meta.PAY && meta.PAY.header) || []).slice(0, 16).map(get);
+    if (kind === "OFF") return [get("Invoice No"), get("Invoice Date"), num(get("Amount"))];
+    if (kind === "CHK") return [txt(get("Doctor Name")), num(get("Sisa budget yg bisa dipakai")), num(get("Total unavailable"))];
+    return null;
   }
 
   // Build the recap for one code. recs: [{kind, d}], meta: {PAY: {sheet, header}, ...}
@@ -209,5 +223,5 @@
     return wb;
   }
 
-  root.CB = { KINDS, kindOf, sheetRows, extract, recap, toWorkbook, fileName, PEM_HDR, normCode };
+  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toWorkbook, fileName, PEM_HDR, normCode };
 })(typeof window !== "undefined" ? window : globalThis);

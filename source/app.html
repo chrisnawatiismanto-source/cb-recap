@@ -55,6 +55,8 @@
     <nav>
       <button data-tab="recap" class="on">Doctor recap</button>
       <button data-tab="upload" class="admin">Monthly upload</button>
+      <button data-tab="data" class="admin">Edit data</button>
+      <button data-tab="history" class="admin">Change history</button>
       <button data-tab="users" class="admin">Users</button>
       <button data-tab="account">My password</button>
     </nav>
@@ -79,7 +81,7 @@
     <section id="tab-upload" class="hidden">
       <div class="card">
         <h2>Monthly upload</h2>
-        <p class="muted">Pick the updated workbook (after Excel has recalculated it). The app finds these sheets by name and replaces only the ones you tick: INV18-22, INV23-24, the latest IN&lt;date&gt; sheet, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. The old data stays live until a sheet has fully uploaded.</p>
+        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
         <input type="file" id="file" accept=".xlsx,.xlsm,.xlsb">
         <div id="sheetList"></div>
         <p><button class="btn" id="doUpload" disabled>Upload ticked sheets</button></p>
@@ -87,6 +89,38 @@
         <p id="upMsg" role="status"></p>
       </div>
       <div class="card"><h2>Data currently live</h2><div id="liveList"></div></div>
+    </section>
+
+    <section id="tab-data" class="hidden">
+      <div class="card">
+        <h2>Edit data</h2>
+        <form id="searchForm" class="row">
+          <select id="dKind" aria-label="Table"></select>
+          <input id="dQ" type="text" placeholder="Search: invoice no, doctor code, customer code, any text" aria-label="Search">
+          <button class="btn" type="submit">Search</button>
+          <button class="btn sec" type="button" id="dAdd">Add a row</button>
+        </form>
+        <p id="dMsg" class="muted" role="status"></p>
+        <p id="recalcBox" class="hidden"><span class="err">A CB rate, PYLIST or doctor table changed. </span><button class="btn" type="button" id="doRecalc">Recalculate invoices now</button></p>
+        <div id="dList" class="scroll"></div>
+      </div>
+      <div class="card hidden" id="editCard">
+        <h2 id="editTitle"></h2>
+        <p class="muted">Formula columns are calculated like the Excel formulas. Type a value in their "Typed value" box only to replace the formula result for this row; empty the box to go back to the formula.</p>
+        <div id="editForm" class="scroll" style="max-height:none"></div>
+        <p class="row"><button class="btn" type="button" id="eSave">Save</button><button class="btn sec" type="button" id="eDel">Delete this row</button><button class="btn sec" type="button" id="eCancel">Close</button></p>
+        <p id="eMsg" role="status"></p>
+      </div>
+    </section>
+
+    <section id="tab-history" class="hidden">
+      <div class="card">
+        <h2>Change history</h2>
+        <p class="muted">Every edit, added row and deleted row, newest first. "Undo" puts the row back the way it was before that change.</p>
+        <p><button class="btn sec" type="button" id="hRefresh">Refresh</button></p>
+        <div id="hList" class="scroll" style="max-height:640px"></div>
+        <p id="hMsg" role="status"></p>
+      </div>
     </section>
 
     <section id="tab-users" class="hidden">
@@ -126,7 +160,7 @@ const SUPABASE_URL = "https://fvgufqxdfopapkyuavpo.supabase.co";
 const SUPABASE_KEY = "sb_publishable_uz_t7Qhzm4Jn_cJPOgX2SQ_Y5OYoyI-";
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = id => document.getElementById(id);
-const fmt = v => (v == null || v === "") ? "" : (typeof v === "number" ? (v + 0).toLocaleString("en-US", { maximumFractionDigits: 0 }) : String(v));
+const fmt = v => (v == null || v === "") ? "" : (typeof v === "number" ? (v + 0).toLocaleString("en-US", { maximumFractionDigits: Math.abs(v) < 10 ? 4 : 0 }) : String(v));
 const show = (el, on) => el.classList.toggle("hidden", !on);
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -171,17 +205,20 @@ async function start() {
 }
 
 async function loadMeta() {
-  const { data, error } = await sb.from("batches").select("kind,sheet_name,header,row_count,uploaded_at,uploaded_by").eq("active", true);
+  const { data, error } = await sb.from("batches").select("batch,kind,sheet_name,header,row_count,uploaded_at,uploaded_by").eq("active", true).order("uploaded_at");
   if (error) { $("dataInfo").textContent = "Could not read data: " + error.message; return; }
   meta = {};
-  for (const b of data) meta[b.kind] = { sheet: b.sheet_name, header: b.header, rows: b.row_count, at: b.uploaded_at, by: b.uploaded_by };
+  for (const b of data) {
+    const prev = meta[b.kind];
+    meta[b.kind] = { batch: b.batch, sheet: b.sheet_name, header: b.header, rows: b.row_count + (prev ? prev.rows : 0), at: b.uploaded_at, by: b.uploaded_by };
+  }
   $("dataInfo").textContent = data.length ? "Data: " + CB.KINDS.filter(k => meta[k.kind]).map(k => meta[k.kind].sheet).join(", ") : "No data uploaded yet.";
   const missing = CB.KINDS.filter(k => !meta[k.kind]).map(k => k.label);
   if (data.length && missing.length) $("dataInfo").textContent += ". Missing: " + missing.join(", ");
   $("liveList").replaceChildren(table(["Data", "Sheet", "Rows", "Uploaded", "By"],
     CB.KINDS.map(k => { const m = meta[k.kind]; return m ? [k.label, m.sheet, m.rows, new Date(m.at).toLocaleString(), m.by || ""] : [k.label, "(not uploaded)", "", "", ""]; })));
   try {
-    const list = await all(() => sb.rpc("doctor_list"));
+    const list = await all(() => sb.rpc("doctor_list2"));
     $("codes").replaceChildren(...list.map(d => el("option", { value: d.code }, d.name || "")));
   } catch (e) { /* the list is only a convenience */ }
 }
@@ -195,9 +232,10 @@ $("loginForm").addEventListener("submit", async e => {
 $("logout").addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
-  for (const t of ["recap", "upload", "users", "account"]) show($("tab-" + t), t === b.dataset.tab);
+  for (const t of ["recap", "upload", "data", "history", "users", "account"]) show($("tab-" + t), t === b.dataset.tab);
   if (b.dataset.tab === "users") loadUsers();
   if (b.dataset.tab === "upload") loadMeta();
+  if (b.dataset.tab === "history") loadHistory();
 }));
 
 // ---------- Recap ----------
@@ -207,7 +245,8 @@ $("recapForm").addEventListener("submit", async e => {
   if (!code) return;
   $("recapMsg").textContent = "Loading " + code + "…"; $("dl").disabled = true; $("recapOut").replaceChildren();
   try {
-    const recs = await all(() => sb.rpc("doctor_rows", { p_code: code }));
+    const recs = (await all(() => sb.rpc("doctor_rows2", { p_code: code })))
+      .map(x => ({ kind: x.kind, d: CB.asArray(x.kind, x.d, meta) })).filter(x => x.d);
     const r = CB.recap(code, recs, meta);
     if (!recs.length) { $("recapMsg").textContent = "Doctor Code " + code + " was not found in any data."; return; }
     lastRecap = r; $("dl").disabled = false; $("recapMsg").textContent = "";
@@ -268,46 +307,56 @@ $("file").addEventListener("change", async () => {
   if (dup.length) { $("upMsg").textContent = "More than one sheet of the same kind: " + dup.map(a => a.join(" / ")).join("; ") + ". Keep only the latest one in the file."; $("upMsg").className = "err"; return; }
   if (!upNames.length) { $("upMsg").textContent = "No known sheets found in this file."; $("upMsg").className = "err"; return; }
   $("upMsg").textContent = ""; $("upMsg").className = "";
-  const monthly = new Set(["INV", "PEN", "PAY", "OFF", "CHK"]);
-  $("sheetList").replaceChildren(...CB.KINDS.filter(k => byKind[k.kind]).map(k => {
-    const n = byKind[k.kind][0], now = meta[k.kind] ? meta[k.kind].sheet : "nothing yet";
-    const cb = el("input", { type: "checkbox", value: n });
-    cb.checked = monthly.has(k.kind) || !meta[k.kind];
-    return el("label", null, cb, " " + n + "  ", el("span", { class: "muted" }, "(" + k.label + "; replaces " + now + ")"));
-  }));
+  $("sheetList").replaceChildren(table(["Sheet", "Stored as", "Now stored", "Action"], []));
+  const t = $("sheetList").firstChild;
+  for (const k of CB.KINDS.filter(k => byKind[k.kind])) {
+    const n = byKind[k.kind][0];
+    const sel = el("select", { "data-sheet": n, "aria-label": "Action for " + n },
+      el("option", { value: "skip" }, "Skip"), el("option", { value: "replace" }, "Replace"), el("option", { value: "add" }, "Add rows"));
+    sel.value = meta[k.kind] ? "skip" : "replace";
+    t.append(el("tr", null, el("td", null, n), el("td", null, k.label), el("td", null, meta[k.kind] ? meta[k.kind].sheet + " (" + meta[k.kind].rows.toLocaleString() + " rows)" : "nothing yet"), el("td", null, sel)));
+  }
   $("doUpload").disabled = false;
 });
 
 $("doUpload").addEventListener("click", async () => {
-  const picked = [...$("sheetList").querySelectorAll("input:checked")].map(x => x.value);
+  const order = CB.KINDS.map(k => k.kind);   // lookup tables first, so invoices calculate against them
+  const picked = [...$("sheetList").querySelectorAll("select")].filter(x => x.value !== "skip")
+    .map(x => ({ name: x.dataset.sheet, replace: x.value === "replace" }))
+    .sort((a, b) => order.indexOf(CB.kindOf(a.name)) - order.indexOf(CB.kindOf(b.name)));
   if (!picked.length) return;
   $("doUpload").disabled = true; $("file").disabled = true; show($("prog"), true);
   const msg = $("upMsg"); msg.className = "";
   const done = [];
   try {
     const buf = await upFile.arrayBuffer();
-    for (const name of picked) {
-      const kind = CB.kindOf(name);
+    const changed = new Set();
+    for (const { name, replace } of picked) {
+      const kind = CB.kindOf(name); changed.add(kind);
       msg.textContent = "Reading sheet " + name + " (large sheets take up to a minute)…"; $("prog").removeAttribute("value");
       await new Promise(r => setTimeout(r, 50));
       let wb = XLSX.read(buf, { sheets: [name], dense: true, cellFormula: false, cellHTML: false, cellText: false, cellNF: true });
       const { header, rows } = CB.sheetRows(XLSX, wb.Sheets[name]); wb = null;
-      const recs = CB.extract(kind, name, header, rows);
-      if (!recs.length) throw new Error("Sheet " + name + " has no rows with a doctor code.");
+      const recs = CB.toObjects(kind, name, header, rows);
+      if (!recs.length) throw new Error("Sheet " + name + " has no rows.");
       const { data: b, error: e1 } = await sb.from("batches").insert({ kind, sheet_name: name, header }).select("batch").single();
       if (e1) throw e1;
       for (let i = 0; i < recs.length; i += 1000) {
         msg.textContent = "Uploading " + name + ": " + Math.min(i + 1000, recs.length).toLocaleString() + " of " + recs.length.toLocaleString() + " rows…";
         $("prog").value = i / recs.length;
-        const chunk = recs.slice(i, i + 1000).map(x => ({ batch: b.batch, kind, code: x.code, d: x.d }));
+        const chunk = recs.slice(i, i + 1000).map(d => ({ batch: b.batch, kind, d }));
         let err;
-        for (let attempt = 0; attempt < 3; attempt++) { ({ error: err } = await sb.from("src_rows").insert(chunk)); if (!err) break; await new Promise(r => setTimeout(r, 2000)); }
+        for (let attempt = 0; attempt < 3; attempt++) { ({ error: err } = await sb.from("rows").insert(chunk)); if (!err) break; await new Promise(r => setTimeout(r, 2000)); }
         if (err) throw new Error(name + ": upload stopped at row " + i + " (" + err.message + "). The previous data is still live; try again.");
       }
-      const { error: e3 } = await sb.rpc("activate_batch", { p_batch: b.batch });
+      const { error: e3 } = await sb.rpc("activate_batch2", { p_batch: b.batch, p_replace: replace });
       if (e3) throw e3;
-      done.push(name + " (" + recs.length.toLocaleString() + " rows)");
+      done.push(name + " (" + recs.length.toLocaleString() + " rows " + (replace ? "replaced" : "added") + ")");
     }
+    // invoices uploaded before a changed lookup table need recalculating
+    const need = new Set();
+    for (const k of changed) for (const t of (DEPS[k] || [])) if (!picked.some(p => CB.kindOf(p.name) === t && order.indexOf(t) > order.indexOf(k))) need.add(t);
+    await recalc([...need], m => { msg.textContent = m; });
     msg.textContent = "Done. Now live: " + done.join(", ") + "."; msg.className = "ok";
   } catch (err) {
     msg.textContent = (done.length ? "Uploaded: " + done.join(", ") + ". " : "") + "Error: " + (err.message || err); msg.className = "err";
@@ -315,6 +364,150 @@ $("doUpload").addEventListener("click", async () => {
     show($("prog"), false); $("file").disabled = false; $("doUpload").disabled = false; loadMeta();
   }
 });
+
+// ---------- Recalculation ----------
+const DEPS = { CBRATE: ["INV"], OMREQ: ["INV"], DOCNAME: ["INV"], PYLIST: ["INV", "INV2324"], PENMAP: ["PEN"], PENFEE: ["PEN"] };
+async function recalc(kinds, say) {
+  for (const k of kinds) {
+    const total = (meta[k] && meta[k].rows) || 0; let after = 0, n = 0;
+    for (;;) {
+      say("Recalculating " + CB.KINDS.find(x => x.kind === k).label + ": " + n.toLocaleString() + (total ? " of " + total.toLocaleString() : "") + " rows…");
+      const { data, error } = await sb.rpc("recalc", { p_kind: k, p_after: after });
+      if (error) throw error;
+      if (data == null) break;
+      after = data; n += 1500;
+    }
+  }
+}
+$("doRecalc").addEventListener("click", async () => {
+  $("doRecalc").disabled = true;
+  try { await recalc(["INV", "INV2324", "PEN"], m => { $("dMsg").textContent = m; }); $("dMsg").textContent = "Recalculated."; show($("recalcBox"), false); }
+  catch (e) { $("dMsg").textContent = "Error: " + e.message; }
+  finally { $("doRecalc").disabled = false; }
+});
+
+// ---------- Edit data ----------
+const NUMERIC = new Set(["Cb rate", "Fee", "Amount", "Quantity", "Price", "Total", "Discount", "Before Tax", "BeforeTax", "cn-total", "cn-dpp", "cb rate %", "saldo cb", "Fee %", "Fee cb", "Before tax (fnl)", "Sisa budget yg bisa dipakai", "Total unavailable", "% CB"]);
+const DATECOL = /date|start|end|validity/i;
+let editing = null;
+$("dKind").replaceChildren(...CB.KINDS.map(k => el("option", { value: k.kind }, k.label)));
+function parseVal(col, text, orig) {
+  text = text.trim();
+  if (text === "") return null;
+  const pct = /^-?[\d.,]+%$/.test(text);
+  const t = text.replace(/%$/, "").replace(/,/g, "");
+  if ((typeof orig === "number" || NUMERIC.has(col) || pct) && /^-?\d*\.?\d+$/.test(t)) return pct ? Number(t) / 100 : Number(t);
+  return text;
+}
+const showVal = v => v == null ? "" : String(v);
+function keyCols(kind) {
+  return { INV: ["Invoice No", "Inv Date", "Ship To", "Item", "Doctor Code-fnl", "cb rate %", "saldo cb", "py voucher"],
+    INV2324: ["Invoice No", "Inv Date", "Ship To", "Item", "Doctor Code-fnl", "cb rate %", "saldo cb", "py voucher"],
+    INV1822: ["InvoiceNo", "InvoiceDate", "ShipTo", "ItemName", "DoctorCode7", "saldo cb"],
+    PEN: ["InvoiceNo", "Invoice Date2", "ShipTo", "ItemName", "OMCode Penagihan", "Fee %", "Fee cb"],
+    PAY: ["CB No", "CB Date", "Doctor Code", "Doctor Name", "Amount"], OFF: ["Invoice No", "Doctor Code", "Amount"],
+    CHK: ["Doctor Code", "Doctor Name", "Sisa budget yg bisa dipakai", "Total unavailable"] }[kind] || null;
+}
+$("searchForm").addEventListener("submit", async e => {
+  e.preventDefault(); const kind = $("dKind").value; $("dMsg").textContent = "Searching…"; show($("editCard"), false);
+  const { data, error } = await sb.rpc("search_rows", { p_kind: kind, p_q: $("dQ").value.trim() });
+  if (error) { $("dMsg").textContent = "Error: " + error.message; return; }
+  $("dMsg").textContent = data.length === 200 ? "Showing the first 200 matches; search more precisely to narrow down." : data.length + " rows found.";
+  const cols = keyCols(kind) || (data[0] ? Object.keys(data[0].d).slice(0, 8) : []);
+  const t = table(["", "Row", ...cols], []);
+  for (const r of data) {
+    const all = { ...r.d, ...r.c };
+    const btn = el("button", { class: "btn sec", type: "button" }, "Edit");
+    btn.addEventListener("click", () => openEdit(r));
+    t.append(el("tr", null, el("td", null, btn), el("td", null, r.id), ...cols.map(c => el("td", typeof all[c] === "number" ? { class: "n" } : null, fmt(all[c]) + (r.o && c in r.o ? " ✎" : "")))));
+  }
+  $("dList").replaceChildren(t);
+});
+function openEdit(r) {
+  const kind = r ? r.kind : $("dKind").value;
+  const formula = new Set(CB.FORMULA[kind] || []);
+  if (kind === "PEN") formula.add("OMCode Penagihan");
+  const order = CB.KEEP[kind] || (meta[kind] && meta[kind].header) || [];
+  const cols = r ? Object.keys(r.d).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999)) : (CB.KEEP[kind] || (meta[kind] && meta[kind].header) || []).filter(h => h && !(formula.has(h) && kind !== "PEN"));
+  editing = { r, kind, inputs: {}, overrides: {} };
+  $("editTitle").textContent = r ? "Row " + r.id + " · " + CB.KINDS.find(k => k.kind === kind).label : "New row · " + CB.KINDS.find(k => k.kind === kind).label;
+  const t = table(["Column", "Value"], []);
+  for (const c of cols) {
+    if (formula.has(c) && kind !== "PEN") continue;
+    const inp = el("input", { type: "text", "aria-label": c, value: showVal(r ? r.d[c] : null), placeholder: DATECOL.test(c) ? "YYYY-MM-DD" : null });
+    editing.inputs[c] = inp;
+    t.append(el("tr", null, el("td", null, kind === "PEN" && c === "OMCode Penagihan" ? c + " (used when no cbratepenagihan1 match)" : c), el("td", null, inp)));
+  }
+  if (formula.size && r) {
+    t.append(el("tr", null, el("th", null, "Formula column"), el("th", null, "Formula result · Typed value")));
+    for (const c of formula) {
+      const inp = el("input", { type: "text", "aria-label": "Typed value for " + c, value: showVal(r.o[c]), placeholder: "use formula" });
+      editing.overrides[c] = inp;
+      t.append(el("tr", null, el("td", null, c), el("td", null, el("span", { class: "muted" }, fmt(r.c[c]) + "  "), inp)));
+    }
+  }
+  $("editForm").replaceChildren(t); $("eMsg").textContent = ""; $("eMsg").className = "";
+  show($("eDel"), !!r); show($("editCard"), true); $("editCard").scrollIntoView({ behavior: "smooth" });
+}
+$("dAdd").addEventListener("click", () => {
+  const kind = $("dKind").value;
+  if (!meta[kind]) { $("dMsg").textContent = "Upload this table once before adding rows to it."; return; }
+  openEdit(null);
+});
+$("eCancel").addEventListener("click", () => show($("editCard"), false));
+async function afterChange(kind) {
+  if (DEPS[kind]) show($("recalcBox"), true);
+  $("searchForm").requestSubmit();
+}
+$("eSave").addEventListener("click", async () => {
+  const { r, kind, inputs, overrides } = editing, m = $("eMsg");
+  const d = { ...(r ? r.d : {}) };
+  for (const [c, inp] of Object.entries(inputs)) d[c] = parseVal(c, inp.value, r ? r.d[c] : null);
+  const o = {};
+  for (const [c, inp] of Object.entries(overrides)) { const v = parseVal(c, inp.value, r ? r.c[c] : null); if (v != null) o[c] = v; }
+  const q = r ? sb.from("rows").update({ d, o }).eq("id", r.id) : sb.from("rows").insert({ batch: meta[kind].batch, kind, d });
+  const { error } = await q;
+  if (error) { m.textContent = "Error: " + error.message; m.className = "err"; return; }
+  m.textContent = "Saved."; m.className = "ok"; show($("editCard"), false); afterChange(kind);
+});
+$("eDel").addEventListener("click", async () => {
+  const { r, kind } = editing;
+  if (!confirm("Delete row " + r.id + "? You can undo this from Change history.")) return;
+  const { error } = await sb.from("rows").delete().eq("id", r.id);
+  if (error) { $("eMsg").textContent = "Error: " + error.message; $("eMsg").className = "err"; return; }
+  show($("editCard"), false); afterChange(kind);
+});
+
+// ---------- Change history ----------
+function diffText(ch) {
+  const a = (ch.old && ch.old.d) || {}, b = (ch.new && ch.new.d) || {}, ao = (ch.old && ch.old.o) || {}, bo = (ch.new && ch.new.o) || {};
+  if (ch.action === "delete") return "Deleted: " + Object.values(a).filter(v => v != null).slice(0, 6).join(" · ");
+  if (ch.action === "insert") return "Added: " + Object.values(b).filter(v => v != null).slice(0, 6).join(" · ");
+  const out = [];
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.push(k + ": " + showVal(a[k]) + " → " + showVal(b[k]));
+  for (const k of new Set([...Object.keys(ao), ...Object.keys(bo)])) if (JSON.stringify(ao[k]) !== JSON.stringify(bo[k])) out.push(k + " (typed): " + (ao[k] == null ? "formula" : showVal(ao[k])) + " → " + (bo[k] == null ? "formula" : showVal(bo[k])));
+  return out.join("; ");
+}
+async function loadHistory() {
+  const { data, error } = await sb.from("changes").select("*").order("id", { ascending: false }).limit(300);
+  if (error) { $("hMsg").textContent = "Error: " + error.message; return; }
+  const t = table(["When", "Who", "Table", "Row", "Change", ""], []);
+  for (const ch of data) {
+    const undo = el("button", { class: "btn sec", type: "button" }, "Undo");
+    undo.addEventListener("click", async () => {
+      if (!confirm("Undo this change?")) return;
+      const { error } = await sb.rpc("restore_change", { p_id: ch.id });
+      $("hMsg").textContent = error ? "Error: " + error.message : "Undone."; $("hMsg").className = error ? "err" : "ok";
+      if (!error && DEPS[ch.kind]) show($("recalcBox"), true);
+      loadHistory();
+    });
+    const k = CB.KINDS.find(x => x.kind === ch.kind);
+    t.append(el("tr", null, el("td", null, new Date(ch.at).toLocaleString()), el("td", null, ch.by || ""), el("td", null, k ? k.label : ch.kind),
+      el("td", null, ch.row_id), el("td", { style: "white-space:normal;min-width:360px" }, diffText(ch)), el("td", null, undo)));
+  }
+  $("hList").replaceChildren(t);
+}
+$("hRefresh").addEventListener("click", loadHistory);
 
 // ---------- Users ----------
 async function callUsers(body) {
