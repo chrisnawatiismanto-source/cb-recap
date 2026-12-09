@@ -535,6 +535,25 @@ $("doRecalc").addEventListener("click", async () => {
 // ---------- Edit data ----------
 const NUMERIC = new Set(["Cb rate", "Fee", "Amount", "Quantity", "Price", "Total", "Discount", "Before Tax", "BeforeTax", "cn-total", "cn-dpp", "cb rate %", "saldo cb", "Fee %", "Fee cb", "Before tax (fnl)", "Sisa budget yg bisa dipakai", "Total unavailable", "% CB"]);
 const DATECOL = /date|start|end|validity/i;
+// Calendar button next to a dd-mmm-yy box (typing still works); end-date boxes also get a "No end" button.
+function datePicker(c, inp) {
+  inp.style.width = "150px";
+  const pick = el("input", { type: "date", tabindex: "-1", "aria-hidden": "true", style: "position:absolute;opacity:0;width:1px;height:1px;pointer-events:none" });
+  const btn = el("button", { class: "btn sec", type: "button", title: "Pick a date", "aria-label": "Pick a date for " + c, style: "padding:6px 9px;margin-left:4px" }, "📅");
+  btn.addEventListener("click", () => {
+    const v = parseVal(c, inp.value, null);
+    pick.value = typeof v === "string" && ISO.test(v) && v !== "9999-12-31" ? v : "";
+    try { pick.showPicker(); } catch (e) { pick.focus(); pick.click(); }
+  });
+  pick.addEventListener("change", () => { if (pick.value) { inp.value = dmy(pick.value); inp.dispatchEvent(new Event("change")); } });
+  const out = [el("span", { style: "position:relative" }, pick), btn];
+  if (/end/i.test(c)) {
+    const none = el("button", { class: "btn sec", type: "button", style: "padding:6px 9px;margin-left:4px" }, "No end");
+    none.addEventListener("click", () => { inp.value = "no end"; });
+    out.push(none);
+  }
+  return out;
+}
 let editing = null;
 $("dKind").replaceChildren(...CB.KINDS.map(k => el("option", { value: k.kind }, k.label)));
 function parseVal(col, text, orig) {
@@ -593,7 +612,7 @@ $("searchForm").addEventListener("submit", async e => {
     const btn = el("button", { class: "btn sec", type: "button" }, "Edit");
     btn.addEventListener("click", () => openEdit(r));
     const cp = el("button", { class: "btn sec", type: "button", title: "New row with these values" }, "Copy");
-    cp.addEventListener("click", () => openEdit(null, r.d));
+    cp.addEventListener("click", () => openEdit(null, r.d, r.kind));
     t.append(el("tr", null, el("td", null, box), el("td", null, btn, " ", cp), el("td", null, r.id), ...cols.map(c => el("td", typeof all[c] === "number" ? { class: "n" } : null, fmtC(c, all[c]) + (r.o && c in r.o ? " ✎" : "")))));
   }
   selected = () => boxes.filter(b => b.box.checked).map(b => b.r);
@@ -659,8 +678,8 @@ async function addSuggestions(kind, inputs) {
     });
   }
 }
-function openEdit(r, prefill) {
-  const kind = r ? r.kind : $("dKind").value;
+function openEdit(r, prefill, copyKind) {
+  const kind = r ? r.kind : copyKind || $("dKind").value;
   const formula = new Set(CB.FORMULA[kind] || []);
   if (kind === "PEN") formula.add("OMCode Penagihan");
   const order = CB.KEEP[kind] || (meta[kind] && meta[kind].header) || [];
@@ -672,7 +691,7 @@ function openEdit(r, prefill) {
     if (formula.has(c) && kind !== "PEN") continue;
     const inp = el("input", { type: "text", "aria-label": c, value: valC(c, r ? r.d[c] : prefill ? prefill[c] : null), placeholder: DATECOL.test(c) ? (/end/i.test(c) ? "dd-mmm-yy or no end" : "dd-mmm-yy") : null });
     editing.inputs[c] = inp;
-    t.append(el("tr", null, el("td", null, kind === "PEN" && c === "OMCode Penagihan" ? c + " (used when no cbratepenagihan1 match)" : c), el("td", null, inp)));
+    t.append(el("tr", null, el("td", null, kind === "PEN" && c === "OMCode Penagihan" ? c + " (used when no cbratepenagihan1 match)" : c), el("td", null, inp, ...(DATECOL.test(c) ? datePicker(c, inp) : []))));
   }
   if (formula.size && r) {
     t.append(el("tr", null, el("th", null, "Formula column"), el("th", null, "Formula result · Typed value")));
