@@ -687,7 +687,20 @@ $("dDelSel").addEventListener("click", async () => {
 });
 $("searchForm").addEventListener("submit", async e => {
   e.preventDefault(); const kind = $("dKind").value; $("dMsg").textContent = "Searching…"; show($("editCard"), false);
-  const { data, error } = await sb.rpc("search_rows", { p_kind: kind, p_q: $("dQ").value.trim() });
+  // Exact matches through indexes first; if none, look inside every column a few thousand rows at a time (8 s limit).
+  const q = $("dQ").value.trim();
+  let { data, error } = q ? await rpc("search_fast", { p_kind: kind, p_q: q }) : await sb.rpc("search_rows", { p_kind: kind, p_q: "" });
+  if (!error && q && !data.length) {
+    const total = (meta[kind] && meta[kind].rows) || 0; let n = 0;
+    for (let after = 0; data.length < 200;) {
+      $("dMsg").textContent = "Searching… " + Math.min(n, total || n).toLocaleString() + (total ? " of " + total.toLocaleString() : "") + " rows";
+      const res = await rpc("search_scan", { p_kind: kind, p_q: q, p_after: after });
+      if (res.error) { error = res.error; break; }
+      data.push(...res.data.rows); if (res.data.last == null) break;
+      after = res.data.last; n += 3000;
+    }
+    data = data.slice(0, 200);
+  }
   if (error) { $("dMsg").textContent = "Error: " + error.message; return; }
   $("dMsg").textContent = data.length === 200 ? "Showing the first 200 matches; search more precisely to narrow down." : data.length + " rows found.";
   const cols = keyCols(kind) || (data[0] ? Object.keys(data[0].d).slice(0, 8) : []);
@@ -711,7 +724,7 @@ $("searchForm").addEventListener("submit", async e => {
   sync();
   $("dList").replaceChildren(t);
 });
-// Export every live row of the chosen table (filtered by the search box, same match rule as search_rows) to .xlsx.
+// Export every live row of the chosen table (filtered by the search box, same match rule as search_scan) to .xlsx.
 $("dExport").addEventListener("click", async () => {
   const kind = $("dKind").value, q = $("dQ").value.trim(), ql = q.toLowerCase(), qc = q.toUpperCase();
   const label = CB.KINDS.find(k => k.kind === kind).label;
