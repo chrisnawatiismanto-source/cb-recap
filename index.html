@@ -10,16 +10,44 @@
           --acc:#1f4fd1; --acc2:#1a43b3; --accs:#eef3ff; --bad:#b42318; --bads:#fef3f2; --ok:#067647; --oks:#ecfdf3; }
   * { box-sizing:border-box; }
   body { margin:0; font:13px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif; color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased; }
-  header { position:sticky; top:0; z-index:10; background:#fff; border-bottom:1px solid var(--line); height:52px; padding:0 24px; display:flex; gap:20px; align-items:center; }
-  header h1 { font-size:15px; font-weight:650; margin:0 8px 0 0; letter-spacing:-.01em; white-space:nowrap; }
-  header h1 span { color:var(--acc); }
-  nav { display:flex; align-self:stretch; gap:2px; overflow-x:auto; }
-  nav button { background:none; border:0; border-bottom:2px solid transparent; padding:0 12px; font:inherit; color:var(--muted); cursor:pointer; white-space:nowrap; }
-  nav button:hover { color:var(--ink); }
-  nav button.on { color:var(--ink); border-bottom-color:var(--acc); font-weight:600; }
-  header .me { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; }
-  main { max-width:1280px; margin:20px auto 40px; padding:0 24px; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:14px; }
+  #app { display:grid; grid-template-columns:228px 1fr; min-height:100vh; background:linear-gradient(to right, #0b2545 228px, transparent 228px); }
+  aside { position:sticky; top:0; height:100vh; background:#0b2545; color:#c9d6ea; display:flex; flex-direction:column; padding:18px 12px; }
+  aside h1 { font-size:17px; font-weight:700; color:#fff; margin:2px 10px 22px; letter-spacing:-.01em; display:flex; align-items:center; gap:9px; }
+  aside h1 i { width:30px; height:30px; border-radius:8px; background:#1f8a70; display:grid; place-items:center; font-style:normal; font-size:13px; }
+  nav { display:flex; flex-direction:column; gap:2px; }
+  nav button { display:flex; align-items:center; gap:10px; background:none; border:0; border-radius:8px; padding:9px 10px; font:inherit; font-size:13px; color:#c9d6ea; cursor:pointer; text-align:left; }
+  nav button svg { width:17px; height:17px; flex:none; opacity:.85; }
+  nav button:hover { background:rgba(255,255,255,.06); color:#fff; }
+  nav button.on { background:#1d4ed8; color:#fff; font-weight:600; }
+  aside .foot { margin-top:auto; border-top:1px solid rgba(255,255,255,.1); padding:14px 10px 0; font-size:12px; }
+  aside .foot .me { color:#fff; word-break:break-all; display:block; margin-bottom:8px; }
+  aside .foot .btn.sec { background:transparent; color:#c9d6ea; border-color:rgba(255,255,255,.25); width:100%; }
+  aside .foot .btn.sec:hover { background:rgba(255,255,255,.08); }
+  .top { display:flex; align-items:center; gap:12px; padding:18px 28px 0; }
+  .top h2 { font-size:20px; margin:0; letter-spacing:-.01em; }
+  .top .muted { margin-left:auto; font-size:12px; }
+  main { max-width:1320px; padding:16px 28px 40px; }
+  @media (max-width: 900px) { #app { grid-template-columns:1fr; background:none; } aside { position:static; height:auto; } nav { flex-direction:row; overflow-x:auto; } aside .foot { display:none; } }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:16px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+  /* home */
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:14px; margin-bottom:16px; }
+  .tile { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; display:flex; gap:14px; align-items:center; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+  .tile .ic { width:44px; height:44px; border-radius:50%; display:grid; place-items:center; flex:none; color:#fff; }
+  .tile .ic svg { width:21px; height:21px; }
+  .tile .l { font-size:12px; color:var(--muted); }
+  .tile .v { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+  .tile .s { font-size:11.5px; color:var(--muted); }
+  .g-21 { display:grid; grid-template-columns:2fr 1fr; gap:16px; align-items:start; } .g-21 > .card { margin-bottom:16px; }
+  @media (max-width: 1100px) { .g-21 { grid-template-columns:1fr; } }
+  .card h2 .muted { font-weight:400; font-size:12px; margin-left:6px; }
+  .legend { display:flex; gap:14px; font-size:12px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  svg text { font-family:inherit; }
+  .hbar { display:grid; grid-template-columns:minmax(0,1.4fr) 2fr auto; gap:10px; align-items:center; font-size:12px; padding:5px 0; }
+  .hbar .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .hbar .nm b { font-weight:600; }
+  .hbar .bar { height:8px; border-radius:4px; background:var(--line2); overflow:hidden; } .hbar .bar span { display:block; height:100%; border-radius:4px; }
+  .hbar .val { font-variant-numeric:tabular-nums; text-align:right; }
+  .fresh { display:flex; justify-content:space-between; gap:10px; padding:6px 0; white-space:nowrap; border-bottom:1px solid var(--line2); font-size:12.5px; } .fresh:last-child { border:0; }
   h2 { font-size:14px; font-weight:600; margin:0 0 10px; }
   p { margin:8px 0; }
   label { display:block; font-size:12px; font-weight:500; color:var(--ink2); margin:12px 0 4px; }
@@ -102,22 +130,37 @@
 </div>
 
 <div id="app" class="hidden">
-  <header>
-    <h1>CB <span>Recap</span></h1>
+  <aside>
+    <h1><i>CB</i>CB Recap</h1>
     <nav>
-      <button data-tab="recap" class="on">Doctor recap</button>
-      <button data-tab="saldo">Saldo all doctors</button>
-      <button data-tab="upload" class="admin">Monthly upload</button>
-      <button data-tab="data" class="admin">Edit data</button>
-      <button data-tab="history" class="admin">Change history</button>
-      <button data-tab="users" class="admin">Users</button>
-      <button data-tab="account">My password</button>
+      <button data-tab="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
+      <button data-tab="recap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>Doctor recap</button>
+      <button data-tab="saldo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>Saldo all doctors</button>
+      <button data-tab="upload" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>Monthly upload</button>
+      <button data-tab="data" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Edit data</button>
+      <button data-tab="history" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Change history</button>
+      <button data-tab="users" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg>Users</button>
+      <button data-tab="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/></svg>My password</button>
     </nav>
-    <span class="me" id="me"></span>
-    <button class="btn sec" id="logout">Log out</button>
-  </header>
+    <div class="foot"><span class="me" id="me"></span><button class="btn sec" id="logout">Log out</button></div>
+  </aside>
+  <div>
+  <div class="top"><h2 id="pageTitle">Home</h2><span class="muted" id="today"></span></div>
   <main>
-    <section id="tab-recap">
+    <section id="tab-home">
+      <div class="tiles" id="hTiles"></div>
+      <p id="hMsg" class="muted" role="status"></p>
+      <div class="g-21">
+        <div class="card"><h2>Budget and payments per year <span class="muted">all doctors</span></h2><div id="hYears"></div></div>
+        <div class="card"><h2>Saldo split</h2><div id="hDonut"></div></div>
+      </div>
+      <div class="g-21">
+        <div class="card"><h2>Top 10 doctors by total saldo</h2><div id="hTop"></div></div>
+        <div class="card"><h2>Data currently live</h2><div id="hFresh"></div></div>
+      </div>
+    </section>
+
+    <section id="tab-recap" class="hidden">
       <div class="card">
         <form id="recapForm" class="row">
           <input id="code" type="text" list="codes" placeholder="Doctor Code, e.g. OM00010-004" aria-label="Doctor Code" autocomplete="off">
@@ -230,6 +273,7 @@
       </div>
     </section>
   </main>
+  </div>
 </div>
 
 <script>/*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -717,7 +761,9 @@ async function start() {
   $("me").textContent = me;
   document.querySelectorAll("nav .admin").forEach(b => show(b, isAdmin));
   show($("login"), false); show($("app"), true);
+  $("today").textContent = dmy(new Date().toISOString().slice(0, 10));
   await loadMeta();
+  loadHome();
 }
 
 async function loadMeta() {
@@ -748,7 +794,9 @@ $("loginForm").addEventListener("submit", async e => {
 $("logout").addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b)); show($("editCard"), false);
-  for (const t of ["recap", "saldo", "upload", "data", "history", "users", "account"]) show($("tab-" + t), t === b.dataset.tab);
+  for (const t of ["home", "recap", "saldo", "upload", "data", "history", "users", "account"]) show($("tab-" + t), t === b.dataset.tab);
+  $("pageTitle").textContent = b.textContent.trim();
+  if (b.dataset.tab === "home") loadHome();
   if (b.dataset.tab === "users") loadUsers();
   if (b.dataset.tab === "upload") loadMeta();
   if (b.dataset.tab === "history") loadHistory();
@@ -776,9 +824,9 @@ async function kindRows(kind) {
   if (!bs.length) return [];
   return all(() => sb.from("rows").select("id,d,c,o,code").eq("kind", kind).in("batch", bs.map(b => b.batch)).order("id"));
 }
-async function loadSaldo() {
-  $("sMsg").textContent = "Calculating all doctors…"; $("sDl").disabled = true;
-  try {
+// Live CHKBUD for all doctors (shared by the Saldo tab and Home).
+let saldoNotes = [];
+async function computeSaldo() {
     const [parts, docs, chk] = await Promise.all([getParts(), kindRows("DOCNAME"), kindRows("CHK")]);
     const names = new Map(docs.map(r => [CB.normCode(r.d.Code), r.d.Name]));
     const up = new Map(), notes = [];
@@ -788,14 +836,76 @@ async function loadSaldo() {
       const u = up.get(r.code) || { name: r.d["Doctor Name"], avail: 0, unav: 0 };
       u.avail += +r.d["Sisa budget yg bisa dipakai"] || 0; u.unav += +r.d["Total unavailable"] || 0; up.set(r.code, u);
     }
-    saldo = CB.chkbud(parts, names, up, new Date().getFullYear());
+    saldo = CB.chkbud(parts, names, up, new Date().getFullYear()); saldoNotes = notes;
     // Columns shown: code, name, last year's sisa, OS AR, sisa budget, unavailable, total saldo, uploaded CHKBUD and difference.
     const ix = h => saldo.head.indexOf(h), n = saldo.head.length;
     saldo.view = [0, 1, ix("Sisa saldo available " + saldo.years[saldo.years.length - 1]), ix("OS AR (inv pribadi Doctor)"), ix("Sisa budget yg bisa dipakai"),
       ix("Total unavailable"), ix("Total Saldo (avail+unavail)"), n - 3, n - 2, n - 1];
-    $("sNote").textContent = [...notes, "Live data: " + CB.KINDS.filter(k => meta[k.kind] && !["CHK"].includes(k.kind)).map(k => meta[k.kind].sheet).join(", ")].join(" · ");
+}
+async function loadSaldo() {
+  $("sMsg").textContent = "Calculating all doctors…"; $("sDl").disabled = true;
+  try {
+    if (!saldo) await computeSaldo();
+    $("sNote").textContent = [...saldoNotes, "Live data: " + CB.KINDS.filter(k => meta[k.kind] && !["CHK"].includes(k.kind)).map(k => meta[k.kind].sheet).join(", ")].join(" · ");
     renderSaldo(); $("sDl").disabled = false;
   } catch (e) { $("sMsg").textContent = "Error: " + (e.message || e); }
+}
+// ---------- Home ----------
+const fmtM = v => { const a = Math.abs(v); return (v < 0 ? "-" : "") + (a >= 1e9 ? (a / 1e9).toFixed(2) + " bn" : a >= 1e6 ? (a / 1e6).toFixed(1) + " M" : fmt(a)); };
+const svgEl = (tag, attrs, ...kids) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); e.append(...kids); return e; };
+const ICON = { users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7"/>', ok: '<path d="M4 12l5 5L20 6"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', sum: '<path d="M18 5H6l6 7-6 7h12"/>', ar: '<path d="M3 7h18v10H3z"/><circle cx="12" cy="12" r="2.5"/>', warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>' };
+function tile(icon, color, label, value, sub) {
+  const ic = el("div", { class: "ic", style: "background:" + color }); ic.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + ICON[icon] + "</svg>";
+  return el("div", { class: "tile" }, ic, el("div", null, el("div", { class: "l" }, label), el("div", { class: "v" }, value), sub ? el("div", { class: "s" }, sub) : ""));
+}
+async function loadHome() {
+  if (!saldo) { $("hMsg").textContent = "Calculating all doctors…"; try { await computeSaldo(); } catch (e) { $("hMsg").textContent = "Error: " + (e.message || e); return; } }
+  $("hMsg").textContent = saldoNotes.join(" · ");
+  const h = saldo.head, ix = n => h.indexOf(n), sum = j => saldo.rows.reduce((a, r) => a + (typeof r.cells[j] === "number" ? r.cells[j] : 0), 0);
+  const last = h.length - 1, diffs = saldo.rows.filter(r => r.cells[last] != null && Math.abs(r.cells[last]) >= 1).length;
+  const avail = sum(ix("Sisa budget yg bisa dipakai")), unav = sum(ix("Total unavailable")), total = sum(ix("Total Saldo (avail+unavail)")), osar = sum(ix("OS AR (inv pribadi Doctor)"));
+  $("hTiles").replaceChildren(
+    tile("users", "#2563eb", "Doctors", saldo.rows.length.toLocaleString(), "with CB data"),
+    tile("ok", "#16a34a", "Available budget", fmtM(avail), "Sisa budget yg bisa dipakai"),
+    tile("lock", "#f59e0b", "Unavailable", fmtM(unav), "Total unavailable"),
+    tile("sum", "#7c3aed", "Total saldo", fmtM(total), "available + unavailable"),
+    tile("ar", "#0891b2", "OS AR", fmtM(osar), "inv pribadi Doctor"),
+    tile("warn", diffs ? "#dc2626" : "#16a34a", "Differ from CHKBUD", diffs.toLocaleString(), diffs ? "usually edits made in the app" : "all match"));
+  // budget vs payments per year
+  const yrs = saldo.years.map(y => ({ y: String(y), b: sum(ix("Total available " + y)), p: sum(ix("Payment " + y)) }));
+  yrs.unshift({ y: "≤2022", b: sum(ix("Total saldo available")), p: sum(ix("Payment sd 31Dec22")) });
+  const W = 640, H = 240, L = 56, B = 26, mx = Math.max(1, ...yrs.flatMap(d => [d.b, d.p])), bw = (W - L) / yrs.length;
+  const g = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": "Budget and payments per year" });
+  for (let k = 0; k <= 4; k++) { const yv = H - B - (H - B - 10) * k / 4; g.append(svgEl("line", { x1: L, x2: W, y1: yv, y2: yv, stroke: "#eaecf0" }), svgEl("text", { x: L - 6, y: yv + 4, "text-anchor": "end", "font-size": 10, fill: "#667085" }, fmtM(mx * k / 4))); }
+  yrs.forEach((d, i) => {
+    const x = L + i * bw, hb = (H - B - 10) * Math.max(0, d.b) / mx, hp = (H - B - 10) * Math.max(0, d.p) / mx, w = Math.min(22, bw / 3);
+    g.append(svgEl("rect", { x: x + bw / 2 - w - 2, y: H - B - hb, width: w, height: hb, rx: 3, fill: "#2563eb" }, svgEl("title", null, d.y + " budget: " + fmt(d.b))),
+      svgEl("rect", { x: x + bw / 2 + 2, y: H - B - hp, width: w, height: hp, rx: 3, fill: "#f59e0b" }, svgEl("title", null, d.y + " payments: " + fmt(d.p))),
+      svgEl("text", { x: x + bw / 2, y: H - 8, "text-anchor": "middle", "font-size": 11, fill: "#344054" }, d.y));
+  });
+  $("hYears").replaceChildren(g, el("div", { class: "legend" }, el("span", null, el("i", { style: "background:#2563eb" }), "Budget (total available)"), el("span", null, el("i", { style: "background:#f59e0b" }), "Payments")));
+  // donut: available vs unavailable
+  const pos = Math.max(0, avail), parts2 = [["Available", pos, "#16a34a"], ["Unavailable", Math.max(0, unav), "#f59e0b"]], tot = parts2.reduce((a, p) => a + p[1], 0) || 1;
+  const d = svgEl("svg", { viewBox: "0 0 200 200", width: "190", role: "img", "aria-label": "Saldo split" }); let a0 = -Math.PI / 2;
+  for (const [n, v, c] of parts2) {
+    const a1 = a0 + 2 * Math.PI * v / tot, lg = a1 - a0 > Math.PI ? 1 : 0, P = a => [100 + 80 * Math.cos(a), 100 + 80 * Math.sin(a)];
+    if (v > 0) d.append(v >= tot ? svgEl("circle", { cx: 100, cy: 100, r: 80, fill: "none", stroke: c, "stroke-width": 26 }) : svgEl("path", { d: `M${P(a0)} A80 80 0 ${lg} 1 ${P(a1)}`, fill: "none", stroke: c, "stroke-width": 26 }, svgEl("title", null, n + ": " + fmt(v))));
+    a0 = a1;
+  }
+  d.append(svgEl("text", { x: 100, y: 96, "text-anchor": "middle", "font-size": 13, fill: "#667085" }, "Total saldo"), svgEl("text", { x: 100, y: 118, "text-anchor": "middle", "font-size": 19, "font-weight": 700, fill: "#101828" }, fmtM(total)));
+  $("hDonut").replaceChildren(el("div", { style: "display:flex;justify-content:center" }, d), el("div", { class: "legend", style: "justify-content:center" },
+    ...parts2.map(([n, v, c]) => el("span", null, el("i", { style: "background:" + c }), n + " " + Math.round(100 * v / tot) + "%"))),
+    avail < 0 ? el("p", { class: "muted", style: "text-align:center" }, "Available is negative overall (" + fmtM(avail) + "); the chart shows 0 for it.") : "");
+  // top 10 doctors by total saldo
+  const tj = ix("Total Saldo (avail+unavail)"), top = [...saldo.rows].sort((a, b) => (b.cells[tj] || 0) - (a.cells[tj] || 0)).slice(0, 10), tmax = Math.max(1, ...top.map(r => r.cells[tj] || 0));
+  $("hTop").replaceChildren(...top.map((r, i) => {
+    const row = el("div", { class: "hbar", style: "cursor:pointer", title: "Open the recap" }, el("div", { class: "nm" }, el("b", null, r.cells[0]), " ", r.cells[1] || ""),
+      el("div", { class: "bar" }, el("span", { style: `width:${Math.max(2, 100 * (r.cells[tj] || 0) / tmax)}%;background:${["#2563eb", "#16a34a", "#7c3aed", "#0891b2", "#f59e0b"][i % 5]}` })), el("div", { class: "val" }, fmt(r.cells[tj] || 0)));
+    row.addEventListener("click", () => { $("code").value = r.cells[0]; document.querySelector('nav button[data-tab=recap]').click(); $("recapForm").requestSubmit(); });
+    return row;
+  }));
+  $("hFresh").replaceChildren(...CB.KINDS.map(k => { const m = meta[k.kind]; return el("div", { class: "fresh" }, el("span", { title: k.label }, m ? m.sheet : k.label.replace(/ \(.*\)$/, "")), el("span", { class: m ? "muted" : "err" }, m ? dmy(m.at.slice(0, 10)) : "not uploaded")); }));
 }
 function saldoRows() {
   const q = $("sQ").value.trim().toLowerCase(), only = $("sDiff").checked, last = saldo.head.length - 1;
