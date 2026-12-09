@@ -149,7 +149,7 @@
     <section id="tab-upload" class="hidden">
       <div class="card">
         <h2>Monthly upload</h2>
-        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
+        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). For pylist, 2RlzCB and IN&lt;date&gt; you can also choose <b>Replace only the dates in this sheet</b>: stored rows dated between the first and last date in the sheet are swapped for the sheet's rows, and older rows stay. Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
         <input type="file" id="file" accept=".xlsx,.xlsm,.xlsb">
         <div id="sheetList"></div>
         <p><button class="btn" id="doUpload" disabled>Upload ticked sheets</button></p>
@@ -898,17 +898,20 @@ $("file").addEventListener("change", async () => {
   for (const k of CB.KINDS.filter(k => byKind[k.kind])) {
     const n = byKind[k.kind][0];
     const sel = el("select", { "data-sheet": n, "aria-label": "Action for " + n },
-      el("option", { value: "skip" }, "Skip"), el("option", { value: "replace" }, "Replace"), el("option", { value: "add" }, "Add rows"));
+      el("option", { value: "skip" }, "Skip"), el("option", { value: "replace" }, "Replace"), el("option", { value: "add" }, "Add rows"),
+      ...(PERIOD[k.kind] ? [el("option", { value: "period" }, "Replace only the dates in this sheet")] : []));
     sel.value = meta[k.kind] ? "skip" : "replace";
     t.append(el("tr", null, el("td", null, n), el("td", null, k.label), el("td", null, meta[k.kind] ? meta[k.kind].sheet + " (" + meta[k.kind].rows.toLocaleString() + " rows)" : "nothing yet"), el("td", null, sel)));
   }
   $("doUpload").disabled = false;
 });
 
+// Tables that can replace just a date range: the date column the range is taken from.
+const PERIOD = { PYLIST: "Payment Date", PAY: "CB Date", INV: "Inv Date" };
 $("doUpload").addEventListener("click", async () => {
   const order = CB.KINDS.map(k => k.kind);   // lookup tables first, so invoices calculate against them
   const picked = [...$("sheetList").querySelectorAll("select")].filter(x => x.value !== "skip")
-    .map(x => ({ name: x.dataset.sheet, replace: x.value === "replace" }))
+    .map(x => ({ name: x.dataset.sheet, replace: x.value === "replace", period: x.value === "period" }))
     .sort((a, b) => order.indexOf(CB.kindOf(a.name)) - order.indexOf(CB.kindOf(b.name)));
   if (!picked.length) return;
   $("doUpload").disabled = true; $("file").disabled = true; show($("prog"), true);
@@ -917,7 +920,7 @@ $("doUpload").addEventListener("click", async () => {
   try {
     const buf = await upFile.arrayBuffer();
     const changed = new Set();
-    for (const { name, replace } of picked) {
+    for (const { name, replace, period } of picked) {
       const kind = CB.kindOf(name); changed.add(kind);
       msg.textContent = "Reading sheet " + name + " (large sheets take up to a minute)…"; $("prog").removeAttribute("value");
       await new Promise(r => setTimeout(r, 50));
@@ -925,6 +928,12 @@ $("doUpload").addEventListener("click", async () => {
       const { header, rows } = CB.sheetRows(XLSX, wb.Sheets[name]); wb = null;
       const recs = CB.toObjects(kind, name, header, rows);
       if (!recs.length) throw new Error("Sheet " + name + " has no rows.");
+      let from = null, to = null;
+      if (period) {
+        const ds = recs.map(d => d[PERIOD[kind]]).filter(v => typeof v === "string" && /^\d{4}-\d\d-\d\d/.test(v)).map(v => v.slice(0, 10)).sort();
+        if (!ds.length) throw new Error("Sheet " + name + " has no dates in '" + PERIOD[kind] + "'.");
+        from = ds[0]; to = ds[ds.length - 1];
+      }
       const { data: b, error: e1 } = await sb.from("batches").insert({ kind, sheet_name: name, header }).select("batch").single();
       if (e1) throw e1;
       for (let i = 0; i < recs.length; i += 1000) {
@@ -940,7 +949,16 @@ $("doUpload").addEventListener("click", async () => {
         return x && x.active;   // a timed-out call may still have gone through
       });
       if (e3) throw e3;
-      done.push(name + " (" + recs.length.toLocaleString() + " rows " + (replace ? "replaced" : "added") + ")");
+      if (period) {
+        for (let after = 0; ;) {
+          msg.textContent = "Removing the old " + name + " rows dated " + dmy(from) + " to " + dmy(to) + "…";
+          const { data, error } = await rpc("delete_period", { p_kind: kind, p_from: from, p_to: to, p_keep: b.batch, p_after: after });
+          if (error) throw new Error(name + ": the new rows are added but removing the old ones for " + dmy(from) + " to " + dmy(to) + " stopped (" + error.message + "). Upload this sheet again with the same option.");
+          if (data == null) break;
+          after = data;
+        }
+      }
+      done.push(name + " (" + recs.length.toLocaleString() + " rows " + (period ? "replaced for " + dmy(from) + " to " + dmy(to) : replace ? "replaced" : "added") + ")");
       await tidyUp(m => { msg.textContent = m; });
     }
     // invoices uploaded before a changed lookup table need recalculating
