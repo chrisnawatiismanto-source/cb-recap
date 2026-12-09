@@ -81,6 +81,8 @@
   #editForm input[type=text] { max-width:none; }
   input[type=file] { font:inherit; color:var(--muted); }
   input[type=file]::file-selector-button { height:34px; padding:0 14px; margin-right:10px; border:1px solid #d0d5dd; border-radius:6px; background:#fff; color:var(--ink); font:inherit; font-weight:500; cursor:pointer; }
+  textarea { width:100%; max-width:640px; padding:8px 10px; border:1px solid #d0d5dd; border-radius:6px; font:inherit; color:var(--ink); resize:vertical; box-sizing:border-box; }
+  .btn.danger { background:var(--bad); border-color:var(--bad); color:#fff; }
   #editForm td { padding:4px 10px; border-bottom:0; }
   #editCard .foot { position:sticky; bottom:-20px; margin:12px -22px -20px; padding:12px 22px; background:#fff; border-top:1px solid var(--line); z-index:2; }
   #editCard .foot p { margin:6px 0 0; }
@@ -179,6 +181,16 @@
         <div class="foot"><div class="row"><button class="btn" type="button" id="eSave">Save</button><button class="btn sec" type="button" id="eDel">Delete this row</button><button class="btn sec" type="button" id="eCancel">Close</button></div>
         <p id="eMsg" role="status"></p></div>
       </div>
+      <details class="card" id="bulkCard">
+        <summary>Delete invoices from a list <span class="muted">paste invoice numbers or upload an Excel/CSV file</span></summary>
+        <p class="muted">Finds every row of these invoice numbers in Invoices 2018-2022, Invoices 2023-2024, Latest invoices and INV PENAGIHAN. Nothing is deleted until you check the list and press Delete. Each deleted row can be undone from Change history.</p>
+        <textarea id="bNos" rows="5" aria-label="Invoice numbers" placeholder="One invoice number per line (or separated by commas)"></textarea>
+        <div class="row" style="margin-top:8px"><input id="bFile" type="file" accept=".xlsx,.xls,.csv" aria-label="Excel or CSV file with invoice numbers">
+          <button class="btn" type="button" id="bFind">Find invoices</button>
+          <button class="btn danger hidden" type="button" id="bDel">Delete</button></div>
+        <p id="bMsg" role="status"></p>
+        <div id="bList"></div>
+      </details>
     </section>
 
     <section id="tab-history" class="hidden">
@@ -772,6 +784,57 @@ $("dAdd").addEventListener("click", () => {
   if (!meta[kind]) { $("dMsg").textContent = "Upload this table once before adding rows to it."; return; }
   let last = null; try { last = JSON.parse(localStorage.getItem("cb-last-" + kind)); } catch (e) {}
   openEdit(null, last);
+});
+// Delete invoices from a list: find all their rows in the invoice tables, show a summary, then delete on confirm.
+let bulkRows = [];
+$("bFile").addEventListener("change", async () => {
+  const f = $("bFile").files[0]; if (!f) return;
+  const wb = XLSX.read(await f.arrayBuffer(), { dense: true });
+  const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" });
+  let col = (aoa[0] || []).findIndex(h => /invoice\s*no|^inv\s*no/i.test(String(h)));
+  const vals = (col >= 0 ? aoa.slice(1) : aoa).map(r => String(r[Math.max(col, 0)] || "").trim()).filter(Boolean);
+  $("bNos").value = vals.join("\n"); $("bMsg").textContent = vals.length + " invoice numbers read from " + f.name + ". Press Find invoices."; $("bMsg").className = "";
+});
+$("bFind").addEventListener("click", async () => {
+  const nos = [...new Set($("bNos").value.split(/[\n,;\t]+/).map(x => x.trim()).filter(Boolean))];
+  show($("bDel"), false); $("bList").replaceChildren(); bulkRows = [];
+  if (!nos.length) { $("bMsg").textContent = "Paste or upload invoice numbers first."; return; }
+  try {
+    for (let i = 0; i < nos.length; i += 200) {
+      $("bMsg").textContent = "Searching " + Math.min(i + 200, nos.length) + " of " + nos.length + "…";
+      bulkRows.push(...await all(() => sb.rpc("find_invoices", { p_nos: nos.slice(i, i + 200) })));
+    }
+  } catch (e) { $("bMsg").textContent = "Error: " + (e.message || e); $("bMsg").className = "err"; return; }
+  const label = k => CB.KINDS.find(x => x.kind === k).label, invOf = r => String(r.d["Invoice No"] ?? r.d.InvoiceNo ?? "").trim();
+  const by = new Map();
+  for (const r of bulkRows) {
+    const k = invOf(r).toUpperCase(), g = by.get(k) || { no: invOf(r), kinds: new Set(), codes: new Set(), n: 0, saldo: 0 };
+    g.kinds.add(label(r.kind)); if (r.code) g.codes.add(r.code); g.n++; g.saldo += +((r.kind === "PEN" ? r.c["Fee cb"] : r.c["saldo cb"]) || 0); by.set(k, g);
+  }
+  const missing = nos.filter(n => !by.has(n.toUpperCase())), gs = [...by.values()];
+  $("bMsg").className = "";
+  $("bMsg").textContent = gs.length + " of " + nos.length + " invoices found, " + bulkRows.length + " rows in total." + (missing.length ? " Not found (" + missing.length + "): " + missing.slice(0, 30).join(", ") + (missing.length > 30 ? "…" : "") : "");
+  if (!gs.length) return;
+  $("bList").replaceChildren(el("div", { class: "scroll" }, table(["Invoice No", "Found in", "Doctor Code", "Rows", "saldo cb / Fee cb"],
+    [...gs.map(g => [g.no, [...g.kinds].join(", "), [...g.codes].join(", "), g.n, g.saldo]),
+     { cells: ["TOTAL", "", "", bulkRows.length, gs.reduce((a, g) => a + g.saldo, 0)], cls: "tot" }])));
+  $("bDel").textContent = "Delete " + bulkRows.length + " rows of " + gs.length + " invoices"; show($("bDel"), true);
+});
+$("bDel").addEventListener("click", async () => {
+  const rows = bulkRows; if (!rows.length) return;
+  if (!confirm("Delete " + rows.length + " rows? You can undo each one from Change history.")) return;
+  $("bDel").disabled = true; $("bFind").disabled = true;
+  let done = 0;
+  try {
+    for (; done < rows.length; done += 100) {
+      $("bMsg").textContent = "Deleting " + Math.min(done + 100, rows.length) + " of " + rows.length + " rows…";
+      const { error } = await sb.from("rows").delete().in("id", rows.slice(done, done + 100).map(r => r.id));
+      if (error) throw error;
+    }
+    $("bMsg").textContent = "Deleted " + rows.length + " rows."; $("bMsg").className = "ok";
+    show($("bDel"), false); $("bList").replaceChildren(); bulkRows = [];
+  } catch (e) { $("bMsg").textContent = "Stopped after " + done + " rows: " + (e.message || e) + ". Press Find invoices again to see what is left."; $("bMsg").className = "err"; }
+  finally { $("bDel").disabled = false; $("bFind").disabled = false; dataChanged(); }
 });
 $("eCancel").addEventListener("click", () => show($("editCard"), false));
 document.addEventListener("keydown", e => { if (e.key === "Escape") show($("editCard"), false); });
