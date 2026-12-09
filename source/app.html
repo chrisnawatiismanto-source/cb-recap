@@ -82,6 +82,7 @@
     <section id="tab-saldo" class="hidden">
       <div class="card">
         <h2>Saldo all doctors (CHKBUD, calculated live from the current data)</h2>
+        <p id="sNote" class="muted"></p>
         <div class="row">
           <input id="sQ" type="text" placeholder="Filter: doctor code or name" aria-label="Filter doctors">
           <label class="row" style="margin:0"><input type="checkbox" id="sDiff"> Only doctors that differ from the uploaded CHKBUD</label>
@@ -171,6 +172,7 @@
 
 <script>/*XLSX*/</script>
 <script>/*SUPABASE*/</script>
+<script>/*EXCELJS*/</script>
 <script>/*CORE*/</script>
 <script>
 const SUPABASE_URL = "https://fvgufqxdfopapkyuavpo.supabase.co";
@@ -180,7 +182,7 @@ const $ = id => document.getElementById(id);
 // Dates are stored as "YYYY-MM-DD" and shown as dd-mmm-yy (08-Dec-26).
 const MONS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const ISO = /^(\d{4})-(\d\d)-(\d\d)$/;
-const dmy = v => { const m = ISO.exec(v); return m ? m[3] + "-" + MONS[+m[2] - 1] + "-" + m[1].slice(2) : v; };
+const dmy = v => { if (v === "9999-12-31") return "no end"; const m = ISO.exec(v); return m ? m[3] + "-" + MONS[+m[2] - 1] + "-" + m[1].slice(2) : v; };
 const stampText = t => { const d = new Date(t), p = n => String(n).padStart(2, "0"); return p(d.getDate()) + "-" + MONS[d.getMonth()] + "-" + String(d.getFullYear()).slice(2) + " " + p(d.getHours()) + ":" + p(d.getMinutes()); };
 const showVal = v => v == null ? "" : dmy(String(v));
 const fmt = v => (v == null || v === "") ? "" : (typeof v === "number" ? (Math.abs(v) < 1e-6 ? 0 : v).toLocaleString("en-US", { maximumFractionDigits: Math.abs(v) < 10 ? 4 : 0 }) : dmy(String(v)));
@@ -267,6 +269,13 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
   if (b.dataset.tab === "saldo" && !saldo) loadSaldo();
 }));
 
+// Styled workbook (ExcelJS) -> file download.
+async function saveExcel(wb, name) {
+  const buf = await wb.xlsx.writeBuffer();
+  const a = el("a", { href: URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })), download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 // ---------- Live CHKBUD ----------
 let partsCache = null, saldo = null;
 async function getParts() {
@@ -286,13 +295,19 @@ async function loadSaldo() {
   try {
     const [parts, docs, chk] = await Promise.all([getParts(), kindRows("DOCNAME"), kindRows("CHK")]);
     const names = new Map(docs.map(r => [CB.normCode(r.d.Code), r.d.Name]));
-    const up = new Map();
+    const up = new Map(), notes = [];
     for (const r of chk) {
       if (!r.code || r.code === "TOTAL") continue;
+      if (/^NOTE\b/.test(r.code)) { notes.push(String(r.d["Doctor Code"]).trim()); continue; }   // e.g. "NOTE : INVOICE S/D 27NOV26 & ..."
       const u = up.get(r.code) || { name: r.d["Doctor Name"], avail: 0, unav: 0 };
       u.avail += +r.d["Sisa budget yg bisa dipakai"] || 0; u.unav += +r.d["Total unavailable"] || 0; up.set(r.code, u);
     }
     saldo = CB.chkbud(parts, names, up, new Date().getFullYear());
+    // Columns shown: code, name, last year's sisa, OS AR, sisa budget, unavailable, total saldo, uploaded CHKBUD and difference.
+    const ix = h => saldo.head.indexOf(h), n = saldo.head.length;
+    saldo.view = [0, 1, ix("Sisa saldo available " + saldo.years[saldo.years.length - 1]), ix("OS AR (inv pribadi Doctor)"), ix("Sisa budget yg bisa dipakai"),
+      ix("Total unavailable"), ix("Total Saldo (avail+unavail)"), n - 3, n - 2, n - 1];
+    $("sNote").textContent = [...notes, "Live data: " + CB.KINDS.filter(k => meta[k.kind] && !["CHK"].includes(k.kind)).map(k => meta[k.kind].sheet).join(", ")].join(" · ");
     renderSaldo(); $("sDl").disabled = false;
   } catch (e) { $("sMsg").textContent = "Error: " + (e.message || e); }
 }
@@ -305,18 +320,17 @@ function renderSaldo() {
   const rows = saldoRows(), LIM = 300, last = saldo.head.length - 1;
   const diffs = saldo.rows.filter(r => r.cells[last] != null && Math.abs(r.cells[last]) >= 1).length;
   $("sMsg").textContent = saldo.rows.length.toLocaleString() + " doctors. " + (diffs ? diffs + " differ from the uploaded CHKBUD (usually because of edits made in this app)." : "All match the uploaded CHKBUD.") + (rows.length > LIM ? " Showing the first " + LIM + "; the Excel download has all of them." : "");
-  $("sOut").replaceChildren(table(saldo.head, [...rows.slice(0, LIM).map(r => ({ cells: r.cells, cls: r.cells[last] != null && Math.abs(r.cells[last]) >= 1 ? "flag" : "" })), { cells: saldoTotal(rows), cls: "tot" }]));
+  const pick = cells => saldo.view.map(j => cells[j]);
+  $("sOut").replaceChildren(table(pick(saldo.head), [...rows.slice(0, LIM).map(r => ({ cells: pick(r.cells), cls: r.cells[last] != null && Math.abs(r.cells[last]) >= 1 ? "flag" : "" })), { cells: pick(saldoTotal(rows)), cls: "tot" }]));
 }
 $("sQ").addEventListener("input", () => saldo && renderSaldo());
 $("sDiff").addEventListener("change", () => saldo && renderSaldo());
 $("sReload").addEventListener("click", () => { dataChanged(); loadSaldo(); });
 $("sDl").addEventListener("click", () => {
-  const rows = saldoRows(), wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([saldo.head, ...rows.map(r => r.cells), saldoTotal(rows)]);
-  ws["!cols"] = saldo.head.map((h, j) => ({ wch: j < 2 ? 28 : 16 }));
-  XLSX.utils.book_append_sheet(wb, ws, "CHKBUD live");
+  const rows = saldoRows(), wb = new ExcelJS.Workbook(), pick = cells => saldo.view.map(j => cells[j]);
+  CB.addTable(wb, "Saldo all doctors", pick(saldo.head), [...rows.map(r => pick(r.cells)), pick(saldoTotal(rows))], { total: true });
   const n = new Date(), p = x => String(x).padStart(2, "0");
-  XLSX.writeFile(wb, "CHKBUD live " + p(n.getDate()) + "-" + MONS[n.getMonth()] + "-" + String(n.getFullYear()).slice(2) + ".xlsx");
+  saveExcel(wb, "Saldo all doctors " + p(n.getDate()) + "-" + MONS[n.getMonth()] + "-" + String(n.getFullYear()).slice(2) + ".xlsx");
 });
 
 // ---------- Recap ----------
@@ -338,7 +352,7 @@ $("recapForm").addEventListener("submit", async e => {
 $("dl").addEventListener("click", () => {
   if (!lastRecap) return;
   const now = new Date();
-  XLSX.writeFile(CB.toWorkbook(XLSX, lastRecap, now), CB.fileName(lastRecap, now));
+  saveExcel(CB.toExcel(ExcelJS, lastRecap, now), CB.fileName(lastRecap, now));
 });
 
 function renderRecap(r) {
@@ -527,6 +541,7 @@ function parseVal(col, text, orig) {
   text = text.trim();
   if (text === "") return null;
   const dm = /^(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{2}|\d{4})$/.exec(text), mi = dm && MONS.findIndex(x => x.toLowerCase() === dm[2].toLowerCase());
+  if (/^(no end|infinity|∞)$/i.test(text)) return "9999-12-31";   // an end date that never passes
   if (dm && mi >= 0) return (dm[3].length === 2 ? "20" + dm[3] : dm[3]) + "-" + String(mi + 1).padStart(2, "0") + "-" + dm[1].padStart(2, "0");
   const pct = /^-?[\d.,]+%$/.test(text);
   const t = text.replace(/%$/, "").replace(/,/g, "");
@@ -604,23 +619,31 @@ $("dExport").addEventListener("click", async () => {
   const order = [...(CB.KEEP[kind] || (meta[kind] && meta[kind].header) || []), ...(CB.FORMULA[kind] || [])];
   const extra = new Set(); out.forEach(r => Object.keys(r).forEach(k => order.includes(k) || extra.add(k)));
   const head = [...new Set([...order, ...extra])].filter(h => h && out.some(r => r[h] != null && r[h] !== ""));
-  const ws = XLSX.utils.aoa_to_sheet([head, ...out.map(r => head.map(h => { const v = r[h] ?? null; return ISO.test(v) ? new Date(v + "T00:00:00Z") : v; }))], { cellDates: true, dateNF: "dd-mmm-yy" });
-  head.forEach((h, j) => { if (PCT.has(h)) for (let i = 1; i <= out.length; i++) { const c = ws[XLSX.utils.encode_cell({ r: i, c: j })]; if (c && c.t === "n") c.z = "0.00%"; } });
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, label.replace(/[\\/?*\[\]:]/g, " ").slice(0, 31));
-  XLSX.writeFile(wb, (((meta[kind] && meta[kind].sheet) || label) + (q ? " - " + q : "") + " " + new Date().toISOString().slice(0, 10)).replace(/[\\/?*:"<>|]/g, " ") + ".xlsx");
+  const wb = new ExcelJS.Workbook();
+  CB.addTable(wb, label.replace(/[\\/?*\[\]:]/g, " ").slice(0, 31), head, out.map(r => head.map(h => r[h] ?? null)));
+  const d = new Date();
+  await saveExcel(wb, (((meta[kind] && meta[kind].sheet) || label) + (q ? " - " + q : "") + " " + dmy(d.toISOString().slice(0, 10))).replace(/[\\/?*:"<>|]/g, " ") + ".xlsx");
   $("dMsg").textContent = out.length.toLocaleString() + " rows exported.";
 });
 // Small lookup tables: offer earlier values while typing, and fill linked columns (e.g. Doctor Code -> Doctor Name).
 const SUGGEST = new Set(["CBRATE", "PENMAP", "PENFEE", "OMREQ", "DOCNAME"]);
 const PAIRS = { "Customer Code": ["ShipTo", "Ship To", "Customer Name"], "CustomerCode": ["ShipTo", "Customer Name"], "Doctor Code": ["Doctor Name", "Doctor"], "DoctorCode": ["Doctor", "Doctor Name"], "OMCode Penagihan": ["OMName Penagihan"] };
 const lookupCache = {};
+const cached = async kind => lookupCache[kind] || (lookupCache[kind] = await kindRows(kind));
+// Shared lists for Category2, Doctor Code and Doctor in every table: everything already typed in the lookup tables.
+const POOLS = [
+  [/^category ?2/i, async () => [...(await cached("CBRATE")).map(r => r.d.Category2), ...(await cached("PENFEE")).map(r => r.d.Category2Description)]],
+  [/^doctor ?code/i, async () => [...(await cached("DOCNAME")).map(r => r.d.Code), ...(await cached("CBRATE")).map(r => r.d["Doctor Code"])]],
+  [/^doctor( ?name)?(-fnl)?$/i, async () => [...(await cached("DOCNAME")).map(r => r.d.Name), ...(await cached("CBRATE")).map(r => r.d["Doctor Name"])]],
+];
 async function addSuggestions(kind, inputs) {
-  if (!SUGGEST.has(kind)) return;
-  if (!lookupCache[kind]) lookupCache[kind] = await kindRows(kind);
-  const rows = lookupCache[kind];
-  const names = lookupCache.DOCNAME || (lookupCache.DOCNAME = await kindRows("DOCNAME"));
+  const rows = SUGGEST.has(kind) ? await cached(kind) : [];
+  const names = await cached("DOCNAME");
   for (const [c, inp] of Object.entries(inputs)) {
-    const vals = [...new Set(rows.map(r => r.d[c]).filter(v => v != null && v !== "").map(v => valC(c, v)))].slice(0, 3000);
+    const pool = POOLS.find(([re]) => re.test(c));
+    const raw = [...rows.map(r => r.d[c]), ...(pool ? await pool[1]() : [])];
+    if (!raw.length) continue;
+    const vals = [...new Set(raw.filter(v => v != null && v !== "").map(v => valC(c, v)))].sort().slice(0, 5000);
     const id = "dl-" + kind + "-" + c.replace(/\W/g, "_");
     const list = el("datalist", { id }); list.append(...vals.map(v => el("option", { value: v })));
     inp.after(list); inp.setAttribute("list", id); inp.setAttribute("autocomplete", "off");
@@ -647,7 +670,7 @@ function openEdit(r, prefill) {
   const t = table(["Column", "Value"], []);
   for (const c of cols) {
     if (formula.has(c) && kind !== "PEN") continue;
-    const inp = el("input", { type: "text", "aria-label": c, value: valC(c, r ? r.d[c] : prefill ? prefill[c] : null), placeholder: DATECOL.test(c) ? "dd-mmm-yy" : null });
+    const inp = el("input", { type: "text", "aria-label": c, value: valC(c, r ? r.d[c] : prefill ? prefill[c] : null), placeholder: DATECOL.test(c) ? (/end/i.test(c) ? "dd-mmm-yy or no end" : "dd-mmm-yy") : null });
     editing.inputs[c] = inp;
     t.append(el("tr", null, el("td", null, kind === "PEN" && c === "OMCode Penagihan" ? c + " (used when no cbratepenagihan1 match)" : c), el("td", null, inp)));
   }

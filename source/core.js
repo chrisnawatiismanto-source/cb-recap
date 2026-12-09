@@ -53,6 +53,7 @@
   const txt = v => (v == null ? "" : String(v).trim());
   const num = v => (typeof v === "number" && isFinite(v) ? v : 0);
   const pad = n => String(n).padStart(2, "0");
+  const NO_END = "9999-12-31";   // an end date that never passes; shown as "no end"
   const isDate = v => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v);
 
   // Read a SheetJS worksheet into {header, rows}; date-formatted numbers become "YYYY-MM-DD" strings.
@@ -70,6 +71,7 @@
       }
       if (cell.t === "d") { const d = cell.v; return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
       if (cell.t === "b") return null; // macro's Num()/dates ignore booleans; text of TRUE is not needed
+      if (cell.t === "s" && /^\s*no end\s*$/i.test(cell.v)) return NO_END;
       return cell.v;
     };
     const header = [];
@@ -193,47 +195,94 @@
     return PEM_HDR.map((h, j) => j === 0 ? "GRAND TOTAL" : sumCols.has(h) ? pem.reduce((a, r) => a + num(r[j]), 0) : undefined);
   }
 
-  // Excel workbook (values only) with the same three sheets as the macro.
-  function toWorkbook(XLSX, r, dt) {
-    const dateRow = row => row.map(v => isDate(v) ? new Date(v + "T00:00:00Z") : v);
-    const S = [];
-    S.push(["Doctor Code", r.code], ["Doctor Name", r.docName], ["Source data updated since", Object.values(r.sheets).join(", ")],
-      ["Date extracted", `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`], []);
-    S.push(["A. NET SALDO CB up to 31 Dec 2020", r.net, r.has1820 ? undefined : `(no invoices before 2021 in ${r.sheets.INV1822 || "INV18-22"}; payments up to 31 Dec 2020 only)`], []);
-    S.push(["B. PEMAKAIAN (saldo cb)"], ["Ship To", ...r.years, "Total"]);
-    for (const p of r.pivRows) S.push([p.shipTo, ...p.vals.map(v => v == null ? undefined : v), p.total]);
-    S.push(["GRAND TOTAL", ...r.colTot, r.gt], []);
-    S.push(["C. DEDUCTIONS"], ["Payment grand total (CB Date from 1 Jan 2021)", -r.payTot]);
+  // ---------- Styled Excel (ExcelJS): Arial 10, dd-mmm-yy dates, number and % formats ----------
+  const FONT = { name: "Arial", size: 10 };
+  const fillOf = argb => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
+  const YELLOW = fillOf("FFFFFF00"), GREEN = fillOf("FFC6EFCE"), ORANGE = fillOf("FFFFD8A8");
+  const THIN = { style: "thin" }, BOX = { top: THIN, left: THIN, bottom: THIN, right: THIN };
+  const PCT_COLS = /^(cb rate %|Cb rate|Fee %|Fee|% CB)$/;
+  const xlVal = v => v === undefined || v === "" ? null : v === NO_END ? "no end" : isDate(v) ? new Date(v + "T00:00:00Z") : v;
+  // Number format for a value in a column: % columns, dates, whole numbers, decimals.
+  function numFmt(head, colVals) {
+    if (PCT_COLS.test(head || "")) return "0.00%";
+    if (colVals.some(v => v instanceof Date)) return "dd-mmm-yy";
+    return colVals.every(v => typeof v !== "number" || Number.isInteger(Math.round(v * 1e6) / 1e6)) ? "#,##0" : "#,##0.00";
+  }
+  // A plain table sheet: bold frozen header row; the last row is a GRAND TOTAL when opts.total.
+  function addTable(wb, name, head, rows, opts = {}) {
+    const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
+    const data = rows.map(r => head.map((h, j) => xlVal(r[j])));
+    ws.addRow(head); data.forEach(r => ws.addRow(r));
+    head.forEach((h, j) => {
+      const col = ws.getColumn(j + 1), vals = data.map(r => r[j]);
+      col.numFmt = numFmt(h, vals);
+      const len = Math.max(String(h).length, ...vals.slice(0, 500).map(v => v instanceof Date ? 9 : v == null ? 0 : typeof v === "number" ? 14 : String(v).length));
+      col.width = Math.min(Math.max(len + 2, 8), 50);
+    });
+    ws.eachRow({ includeEmpty: true }, (row, i) => row.eachCell({ includeEmpty: true }, c => { c.font = FONT; }));
+    ws.getRow(1).eachCell(c => { c.font = { ...FONT, bold: true }; });
+    if (opts.total && data.length) {
+      const row = ws.getRow(data.length + 1);
+      for (let j = 1; j <= head.length; j++) { const c = row.getCell(j); c.font = { ...FONT, bold: true }; c.fill = YELLOW; }
+    }
+    return ws;
+  }
+
+  // Recap workbook: Summary (sections A-E), Payment and pemakaian, like the macro.
+  function toExcel(ExcelJS, r, dt) {
+    const S = [];   // { cells, st }: st = label | title | head | box | total | avail | unav | bold
+    const add = (cells, st) => S.push({ cells, st });
+    add(["Doctor Code", r.code], "label"); add(["Doctor Name", r.docName], "label");
+    add(["Source data updated since", Object.values(r.sheets).join(", ")], "label");
+    add(["Date extracted", `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`], "label"); add([]);
+    add(["A. NET SALDO CB up to 31 Dec 2020", r.net, r.has1820 ? undefined : `(no invoices before 2021 in ${r.sheets.INV1822 || "INV18-22"}; payments up to 31 Dec 2020 only)`], "title"); add([]);
+    add(["B. PEMAKAIAN (saldo cb)"], "title"); add(["Ship To", ...r.years, "Total"], "head");
+    for (const p of r.pivRows) add([p.shipTo, ...p.vals, p.total], "box");
+    add(["GRAND TOTAL", ...r.colTot, r.gt], "total"); add([]);
     const offName = r.sheets.OFF || "INVOFFSET";
+    add(["C. DEDUCTIONS"], "title"); add(["Payment grand total (CB Date from 1 Jan 2021)", -r.payTot], "box");
     if (r.offRows.length) {
-      S.push([`Invoice offset (${offName}):`], ["Invoice No", "Amount", "Invoice Date"]);
-      for (const o of r.offRows) S.push([o[0], -num(o[2]), o[1]]);
-      S.push(["Total invoice offset", -r.offTot]);
-    } else S.push([`Invoice offset (${offName})`, 0]);
-    S.push([], ["D. SALDO"], ["Net up to 31 Dec 2020", r.net], ["+ Pemakaian", r.gt], ["- Payment", -r.payTot], ["- Invoice offset", -r.offTot], ["SALDO", r.saldo], []);
+      add([`Invoice offset (${offName})`, "Amount", "Invoice Date"], "head");
+      for (const o of r.offRows) add([o[0], -num(o[2]), o[1]], "box");
+      add(["Total invoice offset", -r.offTot], "total");
+    } else add([`Invoice offset (${offName})`, 0], "box");
+    add([]); add(["D. SALDO"], "title");
+    add(["Net up to 31 Dec 2020", r.net]); add(["+ Pemakaian", r.gt]); add(["- Payment", -r.payTot]); add(["- Invoice offset", -r.offTot]);
+    add(["SALDO", r.saldo], "total"); add([]);
     const chkName = r.sheets.CHK || "CHKBUD";
     if (r.live) {
-      S.push(["E. CROSS CHECK (CHKBUD calculated live from the current data)"],
-        ["Available (Sisa budget yg bisa dipakai)", r.live.avail], ["Unavailable (Total unavailable)", r.live.unav],
-        ["Available + Unavailable", r.live.avail + r.live.unav], ["Difference (SALDO - Available - Unavailable)", r.saldo - r.live.avail - r.live.unav]);
-      S.push([`Uploaded ${chkName}: Available`, r.chkCount ? r.avail : undefined], [`Uploaded ${chkName}: Unavailable`, r.chkCount ? r.unav : undefined]);
-    } else S.push([`E. CROSS CHECK (${chkName})`]);
-    if (r.live) {} else if (r.chkCount) {
-      S.push(["Available (Sisa budget yg bisa dipakai)", r.avail], ["Unavailable (Total unavailable)", r.unav],
-        ["Available + Unavailable", r.avail + r.unav], ["Difference (SALDO - Available - Unavailable)", r.diff]);
-      if (r.chkCount > 1) S.push([`Note: code appears ${r.chkCount} times in ${chkName}; amounts summed`]);
-    } else S.push([`Not found in ${chkName}`]);
+      add(["E. CROSS CHECK (CHKBUD calculated live from the current data)"], "title");
+      add(["Available (Sisa budget yg bisa dipakai)", r.live.avail], "avail"); add(["Unavailable (Total unavailable)", r.live.unav], "unav");
+      add(["Available + Unavailable", r.live.avail + r.live.unav]); add(["Difference (SALDO - Available - Unavailable)", r.saldo - r.live.avail - r.live.unav], "bold");
+      add([`Uploaded ${chkName}: Available`, r.chkCount ? r.avail : undefined], "avail"); add([`Uploaded ${chkName}: Unavailable`, r.chkCount ? r.unav : undefined], "unav");
+    } else {
+      add([`E. CROSS CHECK (${chkName})`], "title");
+      if (r.chkCount) {
+        add(["Available (Sisa budget yg bisa dipakai)", r.avail], "avail"); add(["Unavailable (Total unavailable)", r.unav], "unav");
+        add(["Available + Unavailable", r.avail + r.unav]); add(["Difference (SALDO - Available - Unavailable)", r.diff], "bold");
+      } else add([`Not found in ${chkName}`]);
+    }
 
-    const wb = XLSX.utils.book_new();
-    const opts = { cellDates: true, dateNF: "dd-mmm-yy" };
-    const s = XLSX.utils.aoa_to_sheet(S.map(dateRow), opts); s["!cols"] = [{ wch: 48 }, { wch: 16 }, { wch: 16 }];
-    XLSX.utils.book_append_sheet(wb, s, "Summary");
-    const payTotRow = new Array(16).fill(undefined); payTotRow[0] = "GRAND TOTAL"; if (r.payAmtCol >= 0) payTotRow[r.payAmtCol] = r.payTot;
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([r.payHdr, ...r.payRows.map(dateRow), payTotRow], opts), "Payment");
-    const pemWs = XLSX.utils.aoa_to_sheet([PEM_HDR, ...r.pem.map(dateRow), pemTotal(r.pem)], opts);
-    const rc = PEM_HDR.indexOf("cb rate %");
-    for (let i = 1; i <= r.pem.length; i++) { const cell = pemWs[XLSX.utils.encode_cell({ r: i, c: rc })]; if (cell && cell.t === "n") cell.z = "0.00%"; }
-    XLSX.utils.book_append_sheet(wb, pemWs, "pemakaian");
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Summary");
+    const width = Math.max(3, ...S.map(x => x.cells.length));
+    S.forEach((x, i) => {
+      const row = ws.getRow(i + 1);
+      x.cells.forEach((v, j) => { row.getCell(j + 1).value = xlVal(v); });
+      for (let j = 1; j <= Math.max(x.cells.length, 1); j++) {
+        const c = row.getCell(j), v = c.value;
+        c.font = { ...FONT, bold: x.st === "label" ? j === 1 : ["title", "head", "total", "bold"].includes(x.st) };
+        if (["head", "box", "total"].includes(x.st)) c.border = BOX;
+        if (x.st === "total") c.fill = YELLOW;
+        if (x.st === "avail" && j <= 2) c.fill = GREEN;
+        if (x.st === "unav" && j <= 2) c.fill = ORANGE;
+        if (v instanceof Date) c.numFmt = "dd-mmm-yy"; else if (typeof v === "number") c.numFmt = Number.isInteger(Math.round(v * 1e6) / 1e6) ? "#,##0" : "#,##0.00";
+      }
+    });
+    ws.getColumn(1).width = 50; for (let j = 2; j <= width; j++) ws.getColumn(j).width = 16;
+    const payTot = r.payHdr.map((h, j) => j === 0 ? "GRAND TOTAL" : j === r.payAmtCol ? r.payTot : null);
+    addTable(wb, "Payment", r.payHdr, [...r.payRows, payTot], { total: true });
+    addTable(wb, "pemakaian", PEM_HDR, [...r.pem, pemTotal(r.pem)], { total: true });
     return wb;
   }
 
@@ -281,5 +330,5 @@
     return m ? chkbudRow(m, chkbudYears(parts, thisYear)) : { avail: 0, unav: 0 };
   }
 
-  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toWorkbook, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
+  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
 })(typeof window !== "undefined" ? window : globalThis);
