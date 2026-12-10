@@ -192,7 +192,7 @@
     <section id="tab-upload" class="hidden">
       <div class="card">
         <h2>Monthly upload</h2>
-        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. Raw system reports work too, without renaming: the AR payment list, the offset list (columns Invoice No, Invoice Date, Doctor Code, Amount), and the Invoice Detail report (taken as INV PENAGIHAN when its file or sheet name contains "penagihan", otherwise as latest invoices). For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). For pylist, 2RlzCB, IN&lt;date&gt; and INV PENAGIHAN you can also choose <b>Replace only the dates in this sheet</b>: stored rows dated between the first and last date in the sheet are swapped for the sheet's rows, and older rows stay. Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
+        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. Raw system reports work too, without renaming: the AR payment list, the 2RlzCB report (columns CB No, CB Date, Doctor Code, Amount, PY Voucher), the offset list (columns Invoice No, Invoice Date, Doctor Code, Amount), and the Invoice Detail report (taken as INV PENAGIHAN when its file or sheet name contains "penagihan", otherwise as latest invoices). For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). For pylist, 2RlzCB, IN&lt;date&gt; and INV PENAGIHAN you can also choose <b>Replace only the dates in this sheet</b>: stored rows dated between the first and last date in the sheet are swapped for the sheet's rows, and older rows stay. Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
         <input type="file" id="file" accept=".xlsx,.xlsm,.xlsb">
         <div id="sheetList"></div>
         <p><button class="btn" id="doUpload" disabled>Upload ticked sheets</button> <button class="btn sec" id="cancelUpload" type="button">Cancel</button></p>
@@ -1044,6 +1044,7 @@ $("file").addEventListener("change", async () => {
       else if (["Invoice No", "Inv Date", "Before Tax", "Doctor Code", "Category1"].every(c => h.includes(c)))
         upKind[n] = /penagihan/i.test(n + " " + upFile.name) ? "PEN" : "INV";
       else if (CB.KEEP.OFF.filter(c => c !== "Doctor Name").every(c => h.includes(c))) upKind[n] = "OFF";
+      else if (["CB No", "CB Date", "Doctor Code", "Amount", "PY Voucher"].every(c => h.includes(c))) upKind[n] = "PAY";
     }
   }
   upNames = wb.SheetNames.filter(n => kindFor(n));
@@ -1060,8 +1061,8 @@ $("file").addEventListener("change", async () => {
     const sel = el("select", { "data-sheet": n, "aria-label": "Action for " + n },
       el("option", { value: "skip" }, "Skip"), el("option", { value: "replace" }, "Replace"), el("option", { value: "add" }, "Add rows"),
       ...(PERIOD[k.kind] ? [el("option", { value: "period" }, "Replace only the dates in this sheet")] : []));
-    // the offset list is a snapshot of unpaid invoices, so a new one replaces the old
-    sel.value = k.kind === "OFF" || !meta[k.kind] ? "replace" : upKind[n] && PERIOD[k.kind] ? "period" : "skip";
+    // the offset list and 2RlzCB are full lists each time, so a new one replaces the old
+    sel.value = k.kind === "OFF" || k.kind === "PAY" || !meta[k.kind] ? "replace" : upKind[n] && PERIOD[k.kind] ? "period" : "skip";
     t.append(el("tr", null, el("td", null, n), el("td", null, k.label), el("td", null, meta[k.kind] ? meta[k.kind].sheet + " (" + meta[k.kind].rows.toLocaleString() + " rows)" : "nothing yet"), el("td", null, sel)));
   }
   $("doUpload").disabled = false;
