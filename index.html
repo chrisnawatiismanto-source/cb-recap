@@ -192,7 +192,7 @@
     <section id="tab-upload" class="hidden">
       <div class="card">
         <h2>Monthly upload</h2>
-        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. Raw system reports work too, without renaming: the AR payment list, and the Invoice Detail report (taken as INV PENAGIHAN when its file or sheet name contains "penagihan", otherwise as latest invoices). For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). For pylist, 2RlzCB, IN&lt;date&gt; and INV PENAGIHAN you can also choose <b>Replace only the dates in this sheet</b>: stored rows dated between the first and last date in the sheet are swapped for the sheet's rows, and older rows stay. Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
+        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. Raw system reports work too, without renaming: the AR payment list, the offset list (columns Invoice No, Invoice Date, Doctor Code, Amount), and the Invoice Detail report (taken as INV PENAGIHAN when its file or sheet name contains "penagihan", otherwise as latest invoices). For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). For pylist, 2RlzCB, IN&lt;date&gt; and INV PENAGIHAN you can also choose <b>Replace only the dates in this sheet</b>: stored rows dated between the first and last date in the sheet are swapped for the sheet's rows, and older rows stay. Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
         <input type="file" id="file" accept=".xlsx,.xlsm,.xlsb">
         <div id="sheetList"></div>
         <p><button class="btn" id="doUpload" disabled>Upload ticked sheets</button> <button class="btn sec" id="cancelUpload" type="button">Cancel</button></p>
@@ -225,7 +225,7 @@
         <p id="eMsg" role="status"></p></div>
       </div>
       <details class="card" id="addCard">
-        <summary>Add rows from Excel <span class="muted">for cb rate, cbratepenagihan1, cbratepenagihan2, Doctorcode and the other lookup tables</span></summary>
+        <summary>Add rows from Excel <span class="muted">for cb rate, cbratepenagihan1, cbratepenagihan2, Doctorcode, invoice offset and the other lookup tables</span></summary>
         <p class="muted">Copy the rows in Excel <b>with the header row</b> and paste them here, or pick an Excel file (its first sheet is used). The header names must be the same as in the table. The rows are added to what is stored; nothing is added until you press Add. Invoices linked to the new rows are recalculated, and each added row can be undone from Change history.</p>
         <div class="row"><select id="aKind" aria-label="Table to add rows to"></select>
           <input id="aFile" type="file" accept=".xlsx,.xls,.csv" aria-label="Excel file with rows to add"></div>
@@ -483,7 +483,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         return [n, i];
       }).filter(([, i]) => i >= 0);
     } else cols = header.map((h, i) => [h, i]).filter(([h]) => h);
-    return rows.map(r => Object.fromEntries(cols.map(([n, i]) => [n, r[i] ?? null])));
+    const out = rows.map(r => Object.fromEntries(cols.map(([n, i]) => [n, r[i] ?? null])));
+    // OFF: the table's total row (SUBTOTAL under Amount) is not an invoice
+    return kind === "OFF" ? out.filter(o => o["Invoice No"] != null || o["Doctor Code"] != null) : out;
   }
   // Stored row (sheet + formula columns) -> the array shape recap() works on.
   function asArray(kind, o, meta) {
@@ -1035,6 +1037,7 @@ $("file").addEventListener("change", async () => {
       if (CB.KEEP.PYLIST.every(c => h.includes(c))) upKind[n] = "PYLIST";
       else if (["Invoice No", "Inv Date", "Before Tax", "Doctor Code", "Category1"].every(c => h.includes(c)))
         upKind[n] = /penagihan/i.test(n + " " + upFile.name) ? "PEN" : "INV";
+      else if (CB.KEEP.OFF.filter(c => c !== "Doctor Name").every(c => h.includes(c))) upKind[n] = "OFF";
     }
   }
   upNames = wb.SheetNames.filter(n => kindFor(n));
@@ -1051,7 +1054,8 @@ $("file").addEventListener("change", async () => {
     const sel = el("select", { "data-sheet": n, "aria-label": "Action for " + n },
       el("option", { value: "skip" }, "Skip"), el("option", { value: "replace" }, "Replace"), el("option", { value: "add" }, "Add rows"),
       ...(PERIOD[k.kind] ? [el("option", { value: "period" }, "Replace only the dates in this sheet")] : []));
-    sel.value = upKind[n] && meta[k.kind] ? "period" : meta[k.kind] ? "skip" : "replace";
+    // the offset list is a snapshot of unpaid invoices, so a new one replaces the old
+    sel.value = k.kind === "OFF" || !meta[k.kind] ? "replace" : upKind[n] && PERIOD[k.kind] ? "period" : "skip";
     t.append(el("tr", null, el("td", null, n), el("td", null, k.label), el("td", null, meta[k.kind] ? meta[k.kind].sheet + " (" + meta[k.kind].rows.toLocaleString() + " rows)" : "nothing yet"), el("td", null, sel)));
   }
   $("doUpload").disabled = false;
@@ -1393,7 +1397,7 @@ $("dAdd").addEventListener("click", () => {
 });
 // Add rows from Excel to a lookup table: read pasted rows or a file, check the columns, preview, then insert.
 let addRows = [];
-$("aKind").replaceChildren(...CB.KINDS.filter(k => k.lookup).map(k => el("option", { value: k.kind }, k.label)));
+$("aKind").replaceChildren(...CB.KINDS.filter(k => k.lookup || k.kind === "OFF").map(k => el("option", { value: k.kind }, k.label)));
 const resetAdd = () => { addRows = []; show($("aAdd"), false); $("aList").replaceChildren(); $("aMsg").textContent = ""; $("aMsg").className = ""; };
 $("aKind").addEventListener("change", resetAdd);
 $("aFile").addEventListener("change", () => { $("aPaste").value = ""; resetAdd(); });

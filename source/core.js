@@ -115,7 +115,9 @@
         return [n, i];
       }).filter(([, i]) => i >= 0);
     } else cols = header.map((h, i) => [h, i]).filter(([h]) => h);
-    return rows.map(r => Object.fromEntries(cols.map(([n, i]) => [n, r[i] ?? null])));
+    const out = rows.map(r => Object.fromEntries(cols.map(([n, i]) => [n, r[i] ?? null])));
+    // OFF: the table's total row (SUBTOTAL under Amount) is not an invoice
+    return kind === "OFF" ? out.filter(o => o["Invoice No"] != null || o["Doctor Code"] != null) : out;
   }
   // Stored row (sheet + formula columns) -> the array shape recap() works on.
   function asArray(kind, o, meta) {
