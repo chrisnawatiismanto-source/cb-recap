@@ -192,7 +192,7 @@
     <section id="tab-upload" class="hidden">
       <div class="card">
         <h2>Monthly upload</h2>
-        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). For pylist, 2RlzCB and IN&lt;date&gt; you can also choose <b>Replace only the dates in this sheet</b>: stored rows dated between the first and last date in the sheet are swapped for the sheet's rows, and older rows stay. Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
+        <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. Raw system reports work too, without renaming: the AR payment list, and the Invoice Detail report (taken as INV PENAGIHAN when its file or sheet name contains "penagihan", otherwise as latest invoices). For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). For pylist, 2RlzCB, IN&lt;date&gt; and INV PENAGIHAN you can also choose <b>Replace only the dates in this sheet</b>: stored rows dated between the first and last date in the sheet are swapped for the sheet's rows, and older rows stay. Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
         <input type="file" id="file" accept=".xlsx,.xlsm,.xlsb">
         <div id="sheetList"></div>
         <p><button class="btn" id="doUpload" disabled>Upload ticked sheets</button> <button class="btn sec" id="cancelUpload" type="button">Cancel</button></p>
@@ -399,7 +399,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     OFF: ["Doctor Code", "Doctor Name", "Invoice No", "Invoice Date", "Amount"],
     CHK: ["Doctor Code", "Doctor Name", "Sisa budget yg bisa dipakai", "Total unavailable"],
   };
-  const OPTIONAL = { PEN: ["py voucher", "py date", "cn-total", "cn-dpp"], OFF: ["Doctor Name"] };
+  // PEN: OMCode Penagihan may be missing (raw report); the formula then falls back to DoctorCode.
+  const OPTIONAL = { PEN: ["py voucher", "py date", "cn-total", "cn-dpp", "OMCode Penagihan"], OFF: ["Doctor Name"] };
+  // Column names of the raw system reports -> the names the stored sheets use.
+  const RAW = {
+    INV: { "Barcode": "Barcode2" },
+    PEN: { "Customer Type": "CustomerType", "Customer Code": "CustomerCode", "Bill To": "BillTo", "Ship To": "ShipTo",
+      "Invoice No": "InvoiceNo", "Inv Date": "Invoice Date2", "DO No": "DONo", "DO Date": "DODate", "Item": "ItemName",
+      "Category1": "Category1Description", "Category2": "Category2Description", "Category3": "Category3Description",
+      "Patient Name": "PatientName", "Before Tax": "BeforeTax", "Doctor Code": "DoctorCode" },
+  };
   function kindOf(name) {
     const n = String(name).trim().toUpperCase();
     const k = KINDS.find(k => k.test(n));
@@ -687,7 +696,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return m ? chkbudRow(m, chkbudYears(parts, thisYear)) : { avail: 0, unav: 0 };
   }
 
-  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
+  root.CB = { KINDS, FORMULA, KEEP, RAW, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
 <script>
@@ -999,7 +1008,8 @@ function renderRecap(r) {
 
 // ---------- Upload ----------
 let upFile = null, upNames = [], upKind = {};
-// A raw payment list (e.g. ARPaymentList.xlsx) keeps its sheet name; it is recognised by its columns instead.
+// Raw system reports (ARPaymentList, Invoice Detail) keep their own sheet names; they are recognised by their columns.
+// An Invoice Detail report is INV PENAGIHAN when its sheet or file name says "penagihan", else latest invoices.
 const kindFor = n => upKind[n] || CB.kindOf(n);
 $("file").addEventListener("change", async () => {
   upFile = $("file").files[0]; $("upMsg").textContent = ""; $("sheetList").replaceChildren(); $("doUpload").disabled = true;
@@ -1012,6 +1022,8 @@ $("file").addEventListener("change", async () => {
     for (const n of w2.SheetNames) {
       const h = (XLSX.utils.sheet_to_json(w2.Sheets[n], { header: 1 })[0] || []).map(x => String(x).trim());
       if (CB.KEEP.PYLIST.every(c => h.includes(c))) upKind[n] = "PYLIST";
+      else if (["Invoice No", "Inv Date", "Before Tax", "Doctor Code", "Category1"].every(c => h.includes(c)))
+        upKind[n] = /penagihan/i.test(n + " " + upFile.name) ? "PEN" : "INV";
     }
   }
   upNames = wb.SheetNames.filter(n => kindFor(n));
@@ -1041,7 +1053,7 @@ $("cancelUpload").addEventListener("click", () => {
   cancelReq = true; $("cancelUpload").disabled = true; $("upMsg").textContent = "Stopping…";
 });
 // Tables that can replace just a date range: the date column the range is taken from.
-const PERIOD = { PYLIST: "Payment Date", PAY: "CB Date", INV: "Inv Date" };
+const PERIOD = { PYLIST: "Payment Date", PAY: "CB Date", INV: "Inv Date", PEN: "Invoice Date2" };
 $("doUpload").addEventListener("click", async () => {
   const order = CB.KINDS.map(k => k.kind);   // lookup tables first, so invoices calculate against them
   const picked = [...$("sheetList").querySelectorAll("select")].filter(x => x.value !== "skip")
@@ -1061,7 +1073,8 @@ $("doUpload").addEventListener("click", async () => {
       msg.textContent = "Reading sheet " + name + " (large sheets take up to a minute)…"; $("prog").removeAttribute("value");
       await new Promise(r => setTimeout(r, 50));
       let wb = XLSX.read(buf, { sheets: [name], dense: true, cellFormula: false, cellHTML: false, cellText: false, cellNF: true });
-      const { header, rows } = CB.sheetRows(XLSX, wb.Sheets[name]); wb = null;
+      let { header, rows } = CB.sheetRows(XLSX, wb.Sheets[name]); wb = null;
+      if (upKind[name]) header = header.map(h => (CB.RAW[kind] || {})[h] || h);
       const recs = CB.toObjects(kind, name, header, rows);
       if (!recs.length) throw new Error("Sheet " + name + " has no rows.");
       let from = null, to = null;

@@ -42,7 +42,16 @@
     OFF: ["Doctor Code", "Doctor Name", "Invoice No", "Invoice Date", "Amount"],
     CHK: ["Doctor Code", "Doctor Name", "Sisa budget yg bisa dipakai", "Total unavailable"],
   };
-  const OPTIONAL = { PEN: ["py voucher", "py date", "cn-total", "cn-dpp"], OFF: ["Doctor Name"] };
+  // PEN: OMCode Penagihan may be missing (raw report); the formula then falls back to DoctorCode.
+  const OPTIONAL = { PEN: ["py voucher", "py date", "cn-total", "cn-dpp", "OMCode Penagihan"], OFF: ["Doctor Name"] };
+  // Column names of the raw system reports -> the names the stored sheets use.
+  const RAW = {
+    INV: { "Barcode": "Barcode2" },
+    PEN: { "Customer Type": "CustomerType", "Customer Code": "CustomerCode", "Bill To": "BillTo", "Ship To": "ShipTo",
+      "Invoice No": "InvoiceNo", "Inv Date": "Invoice Date2", "DO No": "DONo", "DO Date": "DODate", "Item": "ItemName",
+      "Category1": "Category1Description", "Category2": "Category2Description", "Category3": "Category3Description",
+      "Patient Name": "PatientName", "Before Tax": "BeforeTax", "Doctor Code": "DoctorCode" },
+  };
   function kindOf(name) {
     const n = String(name).trim().toUpperCase();
     const k = KINDS.find(k => k.test(n));
@@ -330,5 +339,5 @@
     return m ? chkbudRow(m, chkbudYears(parts, thisYear)) : { avail: 0, unav: 0 };
   }
 
-  root.CB = { KINDS, FORMULA, KEEP, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
+  root.CB = { KINDS, FORMULA, KEEP, RAW, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
 })(typeof window !== "undefined" ? window : globalThis);
