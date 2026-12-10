@@ -199,6 +199,12 @@
         <progress id="prog" class="hidden" max="1" value="0"></progress>
         <p id="upMsg" role="status"></p>
       </div>
+      <div class="card">
+        <h2>Back up all data</h2>
+        <p class="muted">Saves every table, with your edits, into one Excel file on this computer (one sheet per table). Do it after each monthly upload and keep the file somewhere safe. To restore, pick the file above and choose Replace for the sheets you need. Takes a few minutes.</p>
+        <p><button class="btn sec" type="button" id="backup">Back up all data</button></p>
+        <p id="bkMsg" role="status"></p>
+      </div>
       <div class="card"><h2>Data currently live</h2><div id="liveList"></div></div>
     </section>
 
@@ -801,7 +807,7 @@ async function loadMeta() {
   meta = {};
   for (const b of data) {
     const prev = meta[b.kind];
-    meta[b.kind] = { batch: b.batch, sheet: b.sheet_name, header: b.header, rows: b.row_count + (prev ? prev.rows : 0), at: b.uploaded_at, by: b.uploaded_by };
+    meta[b.kind] = { batch: b.batch, batches: [...(prev ? prev.batches : []), b.batch], sheet: b.sheet_name, header: b.header, rows: b.row_count + (prev ? prev.rows : 0), at: b.uploaded_at, by: b.uploaded_by };
   }
   $("dataInfo").textContent = data.length ? "Data: " + CB.KINDS.filter(k => meta[k.kind]).map(k => meta[k.kind].sheet).join(", ") : "No data uploaded yet.";
   const missing = CB.KINDS.filter(k => !meta[k.kind]).map(k => k.label);
@@ -1066,6 +1072,41 @@ let uploading = false, cancelReq = false;
 $("cancelUpload").addEventListener("click", () => {
   if (!uploading) { upFile = null; $("file").value = ""; $("sheetList").replaceChildren(); $("upMsg").textContent = ""; $("doUpload").disabled = true; return; }
   cancelReq = true; $("cancelUpload").disabled = true; $("upMsg").textContent = "Stopping…";
+});
+// Backup: every active table to one workbook, sheet names the Upload page recognises, so the file can be uploaded again.
+const BACKUP_NAME = { CBRATE: "cb rate 2021-2023", PENMAP: "cbratepenagihan1", PENFEE: "cbratepenagihan2", OMREQ: "omcode-request",
+  DOCNAME: "Doctorcode", PYLIST: "pylist", INV1822: "INV18-22", INV2324: "INV23-24", PEN: "INV PENAGIHAN",
+  PAY: "2RlzCB backup", OFF: "INVOFFSET-backup", CHK: "CHKBUD-backup" };
+$("backup").addEventListener("click", async () => {
+  const m = $("bkMsg"); m.className = ""; $("backup").disabled = true;
+  try {
+    await loadMeta();
+    const wb = XLSX.utils.book_new(), today = new Date().toISOString().slice(0, 10);
+    let total = 0;
+    for (const k of CB.KINDS.filter(k => meta[k.kind])) {
+      const kind = k.kind, out = [];
+      for (let last = 0; ;) {   // by id, not by offset: later pages stay as fast as the first
+        const { data, error } = await sb.from("rows").select("id,d,c").eq("kind", kind).in("batch", meta[kind].batches).gt("id", last).order("id").limit(1000);
+        if (error) throw error;
+        for (const x of data) out.push({ ...x.d, ...x.c });
+        m.textContent = "Reading " + k.label + ": " + out.length.toLocaleString() + " of " + meta[kind].rows.toLocaleString() + " rows…";
+        if (data.length < 1000) break;
+        last = data[data.length - 1].id;
+      }
+      const hdr = meta[kind].header || [];
+      // 2RlzCB is read by column position (first 16), so keep its original columns in place
+      const first = kind === "PAY" ? hdr.slice(0, 16).map(h => h || "") : [];
+      const keys = new Set(); out.forEach(x => Object.keys(x).forEach(c => keys.add(c)));
+      const head = [...first, ...[...new Set([...hdr, ...(CB.KEEP[kind] || []), ...(CB.FORMULA[kind] || []), ...keys])].filter(c => c && keys.has(c) && !first.includes(c))];
+      const name = kind === "INV" ? (CB.kindOf(meta.INV.sheet) === "INV" ? meta.INV.sheet : "IN" + dmy(today).replace(/-/g, "").toUpperCase()) : BACKUP_NAME[kind];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...out.map(x => head.map(c => x[c] ?? null))], { dense: true }), name);
+      total += out.length;
+    }
+    m.textContent = "Writing the Excel file…"; await new Promise(r => setTimeout(r, 50));
+    XLSX.writeFile(wb, "CB Recap backup " + dmy(today) + ".xlsx", { compression: true });
+    m.textContent = "Backup saved: " + total.toLocaleString() + " rows in " + wb.SheetNames.length + " sheets, file \"CB Recap backup " + dmy(today) + ".xlsx\" in your Downloads."; m.className = "ok";
+  } catch (e) { m.textContent = "Error: " + (e.message || e) + ". Nothing was changed; try again."; m.className = "err"; }
+  finally { $("backup").disabled = false; }
 });
 // Tables that can replace just a date range: the date column the range is taken from.
 const PERIOD = { PYLIST: "Payment Date", PAY: "CB Date", INV: "Inv Date", PEN: "Invoice Date2" };
