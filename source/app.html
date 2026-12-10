@@ -224,6 +224,17 @@
         <div class="foot"><div class="row"><button class="btn" type="button" id="eSave">Save</button><button class="btn sec" type="button" id="eDel">Delete this row</button><button class="btn sec" type="button" id="eCancel">Close</button></div>
         <p id="eMsg" role="status"></p></div>
       </div>
+      <details class="card" id="addCard">
+        <summary>Add rows from Excel <span class="muted">for cb rate, cbratepenagihan1, cbratepenagihan2, Doctorcode and the other lookup tables</span></summary>
+        <p class="muted">Copy the rows in Excel <b>with the header row</b> and paste them here, or pick an Excel file (its first sheet is used). The header names must be the same as in the table. The rows are added to what is stored; nothing is added until you press Add. Invoices linked to the new rows are recalculated, and each added row can be undone from Change history.</p>
+        <div class="row"><select id="aKind" aria-label="Table to add rows to"></select>
+          <input id="aFile" type="file" accept=".xlsx,.xls,.csv" aria-label="Excel file with rows to add"></div>
+        <textarea id="aPaste" rows="5" style="margin-top:8px" aria-label="Rows pasted from Excel" placeholder="Paste here from Excel, header row first"></textarea>
+        <div class="row" style="margin-top:8px"><button class="btn sec" type="button" id="aCheck">Check rows</button>
+          <button class="btn hidden" type="button" id="aAdd">Add</button></div>
+        <p id="aMsg" role="status"></p>
+        <div id="aList"></div>
+      </details>
       <details class="card" id="bulkCard">
         <summary>Delete invoices from a list <span class="muted">paste invoice numbers or upload an Excel/CSV file</span></summary>
         <p class="muted">Finds every row of these invoice numbers in Invoices 2018-2022, Invoices 2023-2024, Latest invoices and INV PENAGIHAN. Nothing is deleted until you check the list and press Delete. Each deleted row can be undone from Change history.</p>
@@ -797,6 +808,8 @@ function parseVal(col, text, orig) {
   const dm = /^(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{2}|\d{4})$/.exec(text), mi = dm && MONS.findIndex(x => x.toLowerCase() === dm[2].toLowerCase());
   if (/^(no end|infinity|∞)$/i.test(text)) return "9999-12-31";   // an end date that never passes
   if (dm && mi >= 0) return (dm[3].length === 2 ? "20" + dm[3] : dm[3]) + "-" + String(mi + 1).padStart(2, "0") + "-" + dm[1].padStart(2, "0");
+  const ds = DATECOL.test(col) && /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);   // day/month/year, as Excel shows it in Indonesia
+  if (ds) return ds[3] + "-" + ds[2].padStart(2, "0") + "-" + ds[1].padStart(2, "0");
   const pct = /^-?[\d.,]+%$/.test(text);
   const t = text.replace(/%$/, "").replace(/,/g, "");
   if ((typeof orig === "number" || NUMERIC.has(col) || pct) && /^-?\d*\.?\d+$/.test(t)) {
@@ -958,6 +971,61 @@ $("dAdd").addEventListener("click", () => {
   if (!meta[kind]) { $("dMsg").textContent = "Upload this table once before adding rows to it."; return; }
   let last = null; try { last = JSON.parse(localStorage.getItem("cb-last-" + kind)); } catch (e) {}
   openEdit(null, last);
+});
+// Add rows from Excel to a lookup table: read pasted rows or a file, check the columns, preview, then insert.
+let addRows = [];
+$("aKind").replaceChildren(...CB.KINDS.filter(k => k.lookup).map(k => el("option", { value: k.kind }, k.label)));
+const resetAdd = () => { addRows = []; show($("aAdd"), false); $("aList").replaceChildren(); $("aMsg").textContent = ""; $("aMsg").className = ""; };
+$("aKind").addEventListener("change", resetAdd);
+$("aFile").addEventListener("change", () => { $("aPaste").value = ""; resetAdd(); });
+$("aPaste").addEventListener("input", () => { $("aFile").value = ""; resetAdd(); });
+$("aCheck").addEventListener("click", async () => {
+  resetAdd();
+  const kind = $("aKind").value, m = $("aMsg"), stored = (meta[kind] && meta[kind].header || []).filter(Boolean);
+  if (!meta[kind]) { m.textContent = "Upload this table once before adding rows to it."; m.className = "err"; return; }
+  let header, rows;
+  if ($("aFile").files[0]) {
+    const wb = XLSX.read(await $("aFile").files[0].arrayBuffer(), { dense: true, cellNF: true });
+    ({ header, rows } = CB.sheetRows(XLSX, wb.Sheets[wb.SheetNames[0]]));
+  } else {
+    const lines = $("aPaste").value.split(/\r?\n/).filter(l => l.trim());
+    if (lines.length < 2) { m.textContent = "Paste the header row and at least one row, or pick a file."; m.className = "err"; return; }
+    header = lines[0].split("\t").map(h => h.trim());
+    rows = lines.slice(1).map(l => l.split("\t"));
+  }
+  // file headers -> the stored column names (case and spaces ignored)
+  const norm = h => String(h).toLowerCase().replace(/\s+/g, " ").trim();
+  const map = header.map(h => stored.find(c => norm(c) === norm(h)) || null);
+  const unknown = header.filter((h, i) => h && !map[i]), missing = stored.filter(c => !map.includes(c) && !(CB.FORMULA[kind] || []).includes(c));
+  if (!map.some(Boolean)) { m.textContent = "None of these columns are in " + CB.KINDS.find(k => k.kind === kind).label + ". Its columns are: " + stored.join(", ") + "."; m.className = "err"; return; }
+  addRows = rows.map(r => {
+    const d = {};
+    map.forEach((c, i) => { if (c) d[c] = typeof r[i] === "string" ? parseVal(c, r[i], null) : (r[i] ?? null); });
+    return d;
+  }).filter(d => Object.values(d).some(v => v != null));
+  m.textContent = addRows.length + " rows read." + (missing.length ? " Columns not in your rows (left empty): " + missing.join(", ") + "." : "") + (unknown.length ? " Ignored, not in the table: " + unknown.join(", ") + "." : "");
+  const cols = stored.filter(c => map.includes(c));
+  $("aList").replaceChildren(el("div", { class: "scroll" }, table(cols, addRows.slice(0, 50).map(d => cols.map(c => d[c] == null ? "" : DATECOL.test(c) && /^\d{4}-\d\d-\d\d$/.test(d[c]) ? dmy(d[c]) : PCT.has(c) && typeof d[c] === "number" ? (d[c] * 100).toFixed(2).replace(/\.?0+$/, "") + "%" : d[c])))),
+    ...(addRows.length > 50 ? [el("p", { class: "muted" }, "Showing the first 50 of " + addRows.length + " rows.")] : []));
+  if (addRows.length) { $("aAdd").textContent = "Add " + addRows.length + " rows"; show($("aAdd"), true); }
+});
+$("aAdd").addEventListener("click", async () => {
+  const kind = $("aKind").value, rows = addRows, m = $("aMsg"); if (!rows.length) return;
+  $("aAdd").disabled = true; $("aCheck").disabled = true;
+  let done = 0;
+  try {
+    for (; done < rows.length; done += 500) {
+      m.textContent = "Adding " + Math.min(done + 500, rows.length) + " of " + rows.length + " rows…"; m.className = "";
+      const { error } = await sb.from("rows").insert(rows.slice(done, done + 500).map(d => ({ batch: meta[kind].batch, kind, d })));
+      if (error) throw error;
+    }
+    delete lookupCache[kind]; dataChanged();
+    if (LINKS[kind]) await recalcLinked(kind, rows, t => { m.textContent = t; });
+    m.textContent = "Added " + rows.length + " rows" + (LINKS[kind] ? " and recalculated the linked invoices." : "."); m.className = "ok";
+    show($("aAdd"), false); $("aList").replaceChildren(); addRows = []; $("aPaste").value = ""; $("aFile").value = "";
+  } catch (e) {
+    m.textContent = (done ? done + " rows were added, then it stopped: " : "Error: ") + (e.message || e) + (done ? ". Check Change history before adding again, so rows are not added twice." : ""); m.className = "err";
+  } finally { $("aAdd").disabled = false; $("aCheck").disabled = false; }
 });
 // Delete invoices from a list: find all their rows in the invoice tables, show a summary, then delete on confirm.
 let bulkRows = [];
