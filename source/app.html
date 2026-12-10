@@ -588,15 +588,25 @@ function renderRecap(r) {
 }
 
 // ---------- Upload ----------
-let upFile = null, upNames = [];
+let upFile = null, upNames = [], upKind = {};
+// A raw payment list (e.g. ARPaymentList.xlsx) keeps its sheet name; it is recognised by its columns instead.
+const kindFor = n => upKind[n] || CB.kindOf(n);
 $("file").addEventListener("change", async () => {
   upFile = $("file").files[0]; $("upMsg").textContent = ""; $("sheetList").replaceChildren(); $("doUpload").disabled = true;
   if (!upFile) return;
   $("upMsg").textContent = "Reading sheet names…";
   const wb = XLSX.read(await upFile.arrayBuffer(), { bookSheets: true });
-  upNames = wb.SheetNames.filter(n => CB.kindOf(n));
+  upKind = {};
+  if (!wb.SheetNames.some(n => CB.kindOf(n))) {
+    const w2 = XLSX.read(await upFile.arrayBuffer(), { sheetRows: 1 });
+    for (const n of w2.SheetNames) {
+      const h = (XLSX.utils.sheet_to_json(w2.Sheets[n], { header: 1 })[0] || []).map(x => String(x).trim());
+      if (CB.KEEP.PYLIST.every(c => h.includes(c))) upKind[n] = "PYLIST";
+    }
+  }
+  upNames = wb.SheetNames.filter(n => kindFor(n));
   const byKind = {};
-  for (const n of upNames) (byKind[CB.kindOf(n)] ||= []).push(n);
+  for (const n of upNames) (byKind[kindFor(n)] ||= []).push(n);
   const dup = Object.values(byKind).filter(a => a.length > 1);
   if (dup.length) { $("upMsg").textContent = "More than one sheet of the same kind: " + dup.map(a => a.join(" / ")).join("; ") + ". Keep only the latest one in the file."; $("upMsg").className = "err"; return; }
   if (!upNames.length) { $("upMsg").textContent = "No known sheets found in this file."; $("upMsg").className = "err"; return; }
@@ -608,7 +618,7 @@ $("file").addEventListener("change", async () => {
     const sel = el("select", { "data-sheet": n, "aria-label": "Action for " + n },
       el("option", { value: "skip" }, "Skip"), el("option", { value: "replace" }, "Replace"), el("option", { value: "add" }, "Add rows"),
       ...(PERIOD[k.kind] ? [el("option", { value: "period" }, "Replace only the dates in this sheet")] : []));
-    sel.value = meta[k.kind] ? "skip" : "replace";
+    sel.value = upKind[n] && meta[k.kind] ? "period" : meta[k.kind] ? "skip" : "replace";
     t.append(el("tr", null, el("td", null, n), el("td", null, k.label), el("td", null, meta[k.kind] ? meta[k.kind].sheet + " (" + meta[k.kind].rows.toLocaleString() + " rows)" : "nothing yet"), el("td", null, sel)));
   }
   $("doUpload").disabled = false;
@@ -620,7 +630,7 @@ $("doUpload").addEventListener("click", async () => {
   const order = CB.KINDS.map(k => k.kind);   // lookup tables first, so invoices calculate against them
   const picked = [...$("sheetList").querySelectorAll("select")].filter(x => x.value !== "skip")
     .map(x => ({ name: x.dataset.sheet, replace: x.value === "replace", period: x.value === "period" }))
-    .sort((a, b) => order.indexOf(CB.kindOf(a.name)) - order.indexOf(CB.kindOf(b.name)));
+    .sort((a, b) => order.indexOf(kindFor(a.name)) - order.indexOf(kindFor(b.name)));
   if (!picked.length) return;
   $("doUpload").disabled = true; $("file").disabled = true; show($("prog"), true);
   const msg = $("upMsg"); msg.className = "";
@@ -629,7 +639,7 @@ $("doUpload").addEventListener("click", async () => {
     const buf = await upFile.arrayBuffer();
     const changed = new Set();
     for (const { name, replace, period } of picked) {
-      const kind = CB.kindOf(name); changed.add(kind);
+      const kind = kindFor(name); changed.add(kind);
       msg.textContent = "Reading sheet " + name + " (large sheets take up to a minute)…"; $("prog").removeAttribute("value");
       await new Promise(r => setTimeout(r, 50));
       let wb = XLSX.read(buf, { sheets: [name], dense: true, cellFormula: false, cellHTML: false, cellText: false, cellNF: true });
@@ -642,7 +652,7 @@ $("doUpload").addEventListener("click", async () => {
         if (!ds.length) throw new Error("Sheet " + name + " has no dates in '" + PERIOD[kind] + "'.");
         from = ds[0]; to = ds[ds.length - 1];
       }
-      const { data: b, error: e1 } = await sb.from("batches").insert({ kind, sheet_name: name, header }).select("batch").single();
+      const { data: b, error: e1 } = await sb.from("batches").insert({ kind, sheet_name: upKind[name] ? upFile.name.replace(/\.xls[xm]?$/i, "") : name, header }).select("batch").single();
       if (e1) throw e1;
       for (let i = 0; i < recs.length; i += 1000) {
         msg.textContent = "Uploading " + name + ": " + Math.min(i + 1000, recs.length).toLocaleString() + " of " + recs.length.toLocaleString() + " rows…";
@@ -671,7 +681,7 @@ $("doUpload").addEventListener("click", async () => {
     }
     // invoices uploaded before a changed lookup table need recalculating
     const need = new Set();
-    for (const k of changed) for (const t of (DEPS[k] || [])) if (!picked.some(p => CB.kindOf(p.name) === t && order.indexOf(t) > order.indexOf(k))) need.add(t);
+    for (const k of changed) for (const t of (DEPS[k] || [])) if (!picked.some(p => kindFor(p.name) === t && order.indexOf(t) > order.indexOf(k))) need.add(t);
     await recalc([...need], m => { msg.textContent = m; });
     await sb.rpc("refresh_stats");   // only speeds up later uploads; ignore a failure
     msg.textContent = "Done. Now live: " + done.join(", ") + "."; msg.className = "ok"; dataChanged();
