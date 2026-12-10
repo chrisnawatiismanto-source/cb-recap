@@ -195,7 +195,7 @@
         <p class="muted">Pick a workbook. The app finds its sheets by name: cb rate 2021-2023, cbratepenagihan1, cbratepenagihan2, omcode-request, Doctorcode, pylist, INV18-22, INV23-24, IN&lt;date&gt;, INV PENAGIHAN, 2RlzCB &lt;date&gt;, INVOFFSET-&lt;date&gt;, CHKBUD-&lt;date&gt;. For each sheet choose <b>Replace</b> (the sheet replaces what is stored) or <b>Add rows</b> (its rows are added to what is stored, for new invoices). For pylist, 2RlzCB and IN&lt;date&gt; you can also choose <b>Replace only the dates in this sheet</b>: stored rows dated between the first and last date in the sheet are swapped for the sheet's rows, and older rows stay. Formula columns are calculated by the app; a value in the file that differs from the formula is kept as a typed value. The old data stays live until a sheet has fully uploaded.</p>
         <input type="file" id="file" accept=".xlsx,.xlsm,.xlsb">
         <div id="sheetList"></div>
-        <p><button class="btn" id="doUpload" disabled>Upload ticked sheets</button></p>
+        <p><button class="btn" id="doUpload" disabled>Upload ticked sheets</button> <button class="btn sec" id="cancelUpload" type="button">Cancel</button></p>
         <progress id="prog" class="hidden" max="1" value="0"></progress>
         <p id="upMsg" role="status"></p>
       </div>
@@ -1034,6 +1034,12 @@ $("file").addEventListener("change", async () => {
   $("doUpload").disabled = false;
 });
 
+// Cancel: before an upload it clears the chosen file; during one it stops before the next step that still changes nothing.
+let uploading = false, cancelReq = false;
+$("cancelUpload").addEventListener("click", () => {
+  if (!uploading) { upFile = null; $("file").value = ""; $("sheetList").replaceChildren(); $("upMsg").textContent = ""; $("doUpload").disabled = true; return; }
+  cancelReq = true; $("cancelUpload").disabled = true; $("upMsg").textContent = "Stopping…";
+});
 // Tables that can replace just a date range: the date column the range is taken from.
 const PERIOD = { PYLIST: "Payment Date", PAY: "CB Date", INV: "Inv Date" };
 $("doUpload").addEventListener("click", async () => {
@@ -1042,6 +1048,7 @@ $("doUpload").addEventListener("click", async () => {
     .map(x => ({ name: x.dataset.sheet, replace: x.value === "replace", period: x.value === "period" }))
     .sort((a, b) => order.indexOf(kindFor(a.name)) - order.indexOf(kindFor(b.name)));
   if (!picked.length) return;
+  uploading = true; cancelReq = false;
   $("doUpload").disabled = true; $("file").disabled = true; show($("prog"), true);
   const msg = $("upMsg"); msg.className = "";
   const done = [];
@@ -1049,6 +1056,7 @@ $("doUpload").addEventListener("click", async () => {
     const buf = await upFile.arrayBuffer();
     const changed = new Set();
     for (const { name, replace, period } of picked) {
+      if (cancelReq) throw new Error("Cancelled before " + name + ". Its stored data is unchanged.");
       const kind = kindFor(name); changed.add(kind);
       msg.textContent = "Reading sheet " + name + " (large sheets take up to a minute)…"; $("prog").removeAttribute("value");
       await new Promise(r => setTimeout(r, 50));
@@ -1065,6 +1073,8 @@ $("doUpload").addEventListener("click", async () => {
       const { data: b, error: e1 } = await sb.from("batches").insert({ kind, sheet_name: upKind[name] ? upFile.name.replace(/\.xls[xm]?$/i, "") : name, header }).select("batch").single();
       if (e1) throw e1;
       for (let i = 0; i < recs.length; i += 1000) {
+        // shortcut: the unfinished upload's rows stay hidden (not live) until the next upload of this sheet clears them
+        if (cancelReq) throw new Error("Cancelled. " + (upKind[name] ? upFile.name : name) + " was not uploaded; the stored data is unchanged.");
         msg.textContent = "Uploading " + name + ": " + Math.min(i + 1000, recs.length).toLocaleString() + " of " + recs.length.toLocaleString() + " rows…";
         $("prog").value = i / recs.length;
         const chunk = recs.slice(i, i + 1000).map(d => ({ batch: b.batch, kind, d }));
@@ -1096,8 +1106,9 @@ $("doUpload").addEventListener("click", async () => {
     await sb.rpc("refresh_stats");   // only speeds up later uploads; ignore a failure
     msg.textContent = "Done. Now live: " + done.join(", ") + "."; msg.className = "ok"; dataChanged();
   } catch (err) {
-    msg.textContent = (done.length ? "Uploaded: " + done.join(", ") + ". " : "") + "Error: " + (err.message || err); msg.className = "err";
+    msg.textContent = (done.length ? "Uploaded: " + done.join(", ") + ". " : "") + (cancelReq ? "" : "Error: ") + (err.message || err); msg.className = "err";
   } finally {
+    uploading = false; $("cancelUpload").disabled = false;
     show($("prog"), false); $("file").disabled = false; $("doUpload").disabled = false; loadMeta();
   }
 });
