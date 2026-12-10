@@ -761,11 +761,18 @@ async function start() {
   $("me").textContent = me;
   document.querySelectorAll("nav .admin").forEach(b => show(b, isAdmin));
   show($("login"), false); show($("app"), true);
-  $("today").textContent = dmy(new Date().toISOString().slice(0, 10));
   await loadMeta();
   loadHome();
 }
 
+// "Data last updated": the newest upload, or the newest edit when this user can read Change history.
+async function updateStamp(batches) {
+  let at = null, what = "";
+  for (const b of batches || []) if (!at || b.uploaded_at > at) { at = b.uploaded_at; what = "upload of " + b.sheet_name; }
+  const { data: ch } = await sb.from("changes").select("at,kind").order("at", { ascending: false }).limit(1);
+  if (ch && ch[0] && (!at || ch[0].at > at)) { at = ch[0].at; what = "edit in " + (CB.KINDS.find(k => k.kind === ch[0].kind) || { label: ch[0].kind }).label; }
+  $("today").textContent = at ? "Data last updated " + stampText(at) + " · " + what : "";
+}
 async function loadMeta() {
   const { data, error } = await sb.from("batches").select("batch,kind,sheet_name,header,row_count,uploaded_at,uploaded_by").eq("active", true).order("uploaded_at");
   if (error) { $("dataInfo").textContent = "Could not read data: " + error.message; return; }
@@ -777,6 +784,7 @@ async function loadMeta() {
   $("dataInfo").textContent = data.length ? "Data: " + CB.KINDS.filter(k => meta[k.kind]).map(k => meta[k.kind].sheet).join(", ") : "No data uploaded yet.";
   const missing = CB.KINDS.filter(k => !meta[k.kind]).map(k => k.label);
   if (data.length && missing.length) $("dataInfo").textContent += ". Missing: " + missing.join(", ");
+  updateStamp(data);
   $("liveList").replaceChildren(table(["Data", "Sheet", "Rows", "Uploaded", "By"],
     CB.KINDS.map(k => { const m = meta[k.kind]; return m ? [k.label, m.sheet, m.rows, stampText(m.at), m.by || ""] : [k.label, "(not uploaded)", "", "", ""]; })));
   try {
@@ -816,7 +824,7 @@ async function getParts() {
   if (!partsCache) { const { data, error } = await rpc("saldo_parts"); if (error) throw error; partsCache = data || []; }
   return partsCache;
 }
-function dataChanged() { partsCache = null; saldo = null; }
+function dataChanged() { partsCache = null; saldo = null; sb.from("batches").select("sheet_name,uploaded_at").eq("active", true).then(({ data }) => updateStamp(data)); }
 // All live rows of one table (d merged with formula results).
 async function kindRows(kind) {
   const { data: bs, error } = await sb.from("batches").select("batch").eq("kind", kind).eq("active", true);
@@ -905,7 +913,7 @@ async function loadHome() {
     row.addEventListener("click", () => { $("code").value = r.cells[0]; document.querySelector('nav button[data-tab=recap]').click(); $("recapForm").requestSubmit(); });
     return row;
   }));
-  $("hFresh").replaceChildren(...CB.KINDS.map(k => { const m = meta[k.kind]; return el("div", { class: "fresh" }, el("span", { title: k.label }, m ? m.sheet : k.label.replace(/ \(.*\)$/, "")), el("span", { class: m ? "muted" : "err" }, m ? dmy(m.at.slice(0, 10)) : "not uploaded")); }));
+  $("hFresh").replaceChildren(...CB.KINDS.map(k => { const m = meta[k.kind]; return el("div", { class: "fresh" }, el("span", { title: k.label }, m ? m.sheet : k.label.replace(/ \(.*\)$/, "")), el("span", { class: m ? "muted" : "err" }, m ? stampText(m.at) : "not uploaded")); }));
 }
 function saldoRows() {
   const q = $("sQ").value.trim().toLowerCase(), only = $("sDiff").checked, last = saldo.head.length - 1;
