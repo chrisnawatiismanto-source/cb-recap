@@ -784,10 +784,10 @@ async function rpc(fn, args, alreadyDone) {
 }
 
 // ---------- Recalculation ----------
-const DEPS = { CBRATE: ["INV"], OMREQ: ["INV"], DOCNAME: ["INV"], PYLIST: ["INV", "INV2324"], PENMAP: ["PEN"], PENFEE: ["PEN"] };
+const DEPS = { CBRATE: ["INV"], OMREQ: ["INV"], DOCNAME: ["INV"], PYLIST: ["INV", "INV2324", "PEN"], PENMAP: ["PEN"], PENFEE: ["PEN"] };
 // Which invoices an edited lookup row feeds: [invoice table, invoice column, lookup column]; no column = the whole table.
 const LINKS = { CBRATE: [["INV", "Customer Code", "Customer Code"]], OMREQ: [["INV", "Customer Code", "Customer Code"]],
-  DOCNAME: [["INV", "Doctor Code-fnl", "Code"]], PYLIST: [["INV", "Invoice No", "Inv No"], ["INV2324", "Invoice No", "Inv No"]],
+  DOCNAME: [["INV", "Doctor Code-fnl", "Code"]], PYLIST: [["INV", "Invoice No", "Inv No"], ["INV2324", "Invoice No", "Inv No"], ["PEN", "InvoiceNo", "Inv No"]],
   PENMAP: [["PEN"]], PENFEE: [["PEN", "OMCode Penagihan", "OMCode Penagihan"]] };
 // Recalculate only the invoices linked to the given lookup rows (their old and new values).
 async function recalcLinked(kind, ds, say) {
