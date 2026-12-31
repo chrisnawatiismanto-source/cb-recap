@@ -439,6 +439,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   const NO_END = "9999-12-31";   // an end date that never passes; shown as "no end"
   const isDate = v => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v);
 
+  // Date columns whose cells were not formatted as dates hold Excel's day number (45786); 20000-79999 = years 1954-2118.
+  const DATECOL = /date|start|end|validity/i;
+  const dayToIso = (col, v) => (typeof v === "number" && v >= 20000 && v < 80000 && DATECOL.test(col)
+    ? new Date(Date.UTC(1899, 11, 30 + Math.floor(v))).toISOString().slice(0, 10) : v);
+
   // Read a SheetJS worksheet into {header, rows}; date-formatted numbers become "YYYY-MM-DD" strings.
   function sheetRows(XLSX, ws) {
     const ref = ws["!ref"];
@@ -463,7 +468,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     for (let r = rg.s.r + 1; r <= rg.e.r; r++) {
       const row = new Array(header.length);
       let any = false;
-      for (let c = rg.s.c; c <= rg.e.c; c++) { const v = val(cellAt(r, c)); row[c - rg.s.c] = v; if (v != null) any = true; }
+      for (let c = rg.s.c; c <= rg.e.c; c++) { const v = dayToIso(header[c - rg.s.c], val(cellAt(r, c))); row[c - rg.s.c] = v; if (v != null) any = true; }
       if (any) rows.push(row);
     }
     return { header, rows };
@@ -715,7 +720,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return m ? chkbudRow(m, chkbudYears(parts, thisYear)) : { avail: 0, unav: 0 };
   }
 
-  root.CB = { KINDS, FORMULA, KEEP, RAW, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
+  root.CB = { DATECOL, dayToIso, KINDS, FORMULA, KEEP, RAW, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
 <script>
@@ -1245,7 +1250,7 @@ $("doRecalc").addEventListener("click", async () => {
 
 // ---------- Edit data ----------
 const NUMERIC = new Set(["Cb rate", "Fee", "Amount", "Quantity", "Price", "Total", "Discount", "Before Tax", "BeforeTax", "cn-total", "cn-dpp", "cb rate %", "saldo cb", "Fee %", "Fee cb", "Before tax (fnl)", "Sisa budget yg bisa dipakai", "Total unavailable", "% CB"]);
-const DATECOL = /date|start|end|validity/i;
+const DATECOL = CB.DATECOL;
 // Calendar button next to a dd-mmm-yy box (typing still works); end-date boxes also get a "No end" button.
 function datePicker(c, inp) {
   inp.style.width = "150px";
@@ -1267,21 +1272,22 @@ function datePicker(c, inp) {
 }
 let editing = null;
 $("dKind").replaceChildren(...CB.KINDS.map(k => el("option", { value: k.kind }, k.label)));
-function parseVal(col, text, orig) {
-  text = text.trim();
+function parseVal(col, raw, orig) {
+  const text = raw.trim();
   if (text === "") return null;
   const dm = /^(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{2}|\d{4})$/.exec(text), mi = dm && MONS.findIndex(x => x.toLowerCase() === dm[2].toLowerCase());
   if (/^(no end|infinity|∞)$/i.test(text)) return "9999-12-31";   // an end date that never passes
   if (dm && mi >= 0) return (dm[3].length === 2 ? "20" + dm[3] : dm[3]) + "-" + String(mi + 1).padStart(2, "0") + "-" + dm[1].padStart(2, "0");
   const ds = DATECOL.test(col) && /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);   // day/month/year, as Excel shows it in Indonesia
   if (ds) return ds[3] + "-" + ds[2].padStart(2, "0") + "-" + ds[1].padStart(2, "0");
+  if (DATECOL.test(col) && /^\d{5}(\.\d+)?$/.test(text)) return CB.dayToIso(col, Number(text));
   const pct = /^-?[\d.,]+%$/.test(text);
   const t = text.replace(/%$/, "").replace(/,/g, "");
   if ((typeof orig === "number" || NUMERIC.has(col) || pct) && /^-?\d*\.?\d+$/.test(t)) {
     const n = Number(t);
     return pct || (PCT.has(col) && Math.abs(n) > 1) ? n / 100 : n;   // in a rate column "10" means 10%
   }
-  return text;
+  return /code/i.test(col) ? text : raw;   // keep spaces as in Excel: invoices say "IOM " and lookups match exactly
 }
 function keyCols(kind) {
   return { INV: ["Invoice No", "Inv Date", "Ship To", "Item", "Doctor Code-fnl", "cb rate %", "saldo cb", "py voucher"],
