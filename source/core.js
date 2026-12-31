@@ -65,6 +65,11 @@
   const NO_END = "9999-12-31";   // an end date that never passes; shown as "no end"
   const isDate = v => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v);
 
+  // Date columns whose cells were not formatted as dates hold Excel's day number (45786); 20000-79999 = years 1954-2118.
+  const DATECOL = /date|start|end|validity/i;
+  const dayToIso = (col, v) => (typeof v === "number" && v >= 20000 && v < 80000 && DATECOL.test(col)
+    ? new Date(Date.UTC(1899, 11, 30 + Math.floor(v))).toISOString().slice(0, 10) : v);
+
   // Read a SheetJS worksheet into {header, rows}; date-formatted numbers become "YYYY-MM-DD" strings.
   function sheetRows(XLSX, ws) {
     const ref = ws["!ref"];
@@ -89,7 +94,7 @@
     for (let r = rg.s.r + 1; r <= rg.e.r; r++) {
       const row = new Array(header.length);
       let any = false;
-      for (let c = rg.s.c; c <= rg.e.c; c++) { const v = val(cellAt(r, c)); row[c - rg.s.c] = v; if (v != null) any = true; }
+      for (let c = rg.s.c; c <= rg.e.c; c++) { const v = dayToIso(header[c - rg.s.c], val(cellAt(r, c))); row[c - rg.s.c] = v; if (v != null) any = true; }
       if (any) rows.push(row);
     }
     return { header, rows };
@@ -341,5 +346,5 @@
     return m ? chkbudRow(m, chkbudYears(parts, thisYear)) : { avail: 0, unav: 0 };
   }
 
-  root.CB = { KINDS, FORMULA, KEEP, RAW, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
+  root.CB = { DATECOL, dayToIso, KINDS, FORMULA, KEEP, RAW, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
 })(typeof window !== "undefined" ? window : globalThis);
