@@ -568,9 +568,9 @@ $("dl").addEventListener("click", () => {
 
 function renderRecap(r) {
   const out = $("recapOut");
-  const chkDiff = r.live ? r.saldo - r.live.avail - r.live.unav : r.chkCount ? r.diff : null;
-  const badge = chkDiff == null ? el("span", { class: "pill err" }, "Not in CHKBUD")
-    : el("span", { class: "pill " + (Math.abs(chkDiff) >= 1 ? "err" : "ok") }, Math.abs(chkDiff) >= 1 ? "Differs from CHKBUD by " + fmt(chkDiff) : "Matches CHKBUD");
+  const chkDiff = r.live ? r.saldo - r.live.avail - r.live.unav : r.chkCount ? r.diff : null;   // the app's own figures against each other
+  const up = CB.uploadedDiff(r);
+  const badge = el("span", { class: "pill " + (up && !up.text ? "ok" : "err") }, !up ? "Not in CHKBUD" : up.text ? "Differs from CHKBUD: " + up.text : "Matches CHKBUD");
   const kpi = (l, v, cls) => el("div", { class: "kpi " + (cls || "") }, el("div", { class: "l" }, l), el("div", { class: "v" }, fmt(v)));
   const head = el("div", { class: "card" },
     el("div", { class: "rhead" }, el("span", { class: "code" }, r.code), el("span", { class: "name" }, r.docName), badge),
@@ -581,7 +581,7 @@ function renderRecap(r) {
   if (r.live) {
     chk.append(table(null, [["Available (Sisa budget yg bisa dipakai)", r.live.avail], ["Unavailable (Total unavailable)", r.live.unav], ["Available + Unavailable", r.live.avail + r.live.unav],
       { cells: ["Difference (SALDO − Available − Unavailable)", chkDiff], cls: "tot" + (Math.abs(chkDiff) >= 1 ? " flag" : "") }], { cls: "kv" }));
-    chk.append(el("p", { class: "muted" }, "Calculated live from the current data. " + (r.chkCount ? "Uploaded " + (r.sheets.CHK || "CHKBUD") + ": available " + fmt(r.avail) + ", unavailable " + fmt(r.unav) + "." : "Not in the uploaded " + (r.sheets.CHK || "CHKBUD") + ".")));
+    chk.append(el("p", { class: "muted" }, "Calculated live from the current data. " + (r.chkCount ? "Uploaded " + (r.sheets.CHK || "CHKBUD") + ": available " + fmt(r.avail) + ", unavailable " + fmt(r.unav) + (up.text ? ". The app differs: " + up.text : ", same as the app") + "." : "Not in the uploaded " + (r.sheets.CHK || "CHKBUD") + ".")));
   } else if (r.chkCount) {
     chk.append(table(null, [["Available (Sisa budget yg bisa dipakai)", r.avail], ["Unavailable (Total unavailable)", r.unav], ["Available + Unavailable", r.avail + r.unav],
       { cells: ["Difference (SALDO − Available − Unavailable)", r.diff], cls: "tot" + (Math.abs(r.diff) >= 1 ? " flag" : "") }], { cls: "kv" }));
