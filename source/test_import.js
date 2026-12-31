@@ -17,4 +17,9 @@ const XLSX = { utils: { decode_range: () => ({ s: { r: 0, c: 0 }, e: { r: 1, c: 
 const s = v => ({ t: typeof v === "number" ? "n" : "s", v });
 const got = ctx.CB.sheetRows(XLSX, { "!ref": "x", "!data": [["Inv Date", "Before Tax", "Category2"].map(s), [45786.5, 45786, "IOM "].map(s)] });
 assert.deepStrictEqual(JSON.parse(JSON.stringify(got.rows)), [["2025-05-09", 45786, "IOM "]]);
+const ud = (live, avail, unav, chkCount = 1) => ctx.CB.uploadedDiff({ live, avail, unav, chkCount, diff: 0 });
+assert.strictEqual(ud({ avail: 337774, unav: 0 }, 2437774, 0).text, "available -2,100,000");
+assert.strictEqual(ud({ avail: 150, unav: 50 }, 100, 100).text, "available +50, unavailable -50");   // same total, wrong split
+assert.strictEqual(ud({ avail: 100.4, unav: 0 }, 100, 0).text, "");
+assert.strictEqual(ud({ avail: 1, unav: 0 }, 0, 0, 0), null);
 console.log("ok");

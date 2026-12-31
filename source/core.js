@@ -271,6 +271,7 @@
       add(["Available (Sisa budget yg bisa dipakai)", r.live.avail], "avail"); add(["Unavailable (Total unavailable)", r.live.unav], "unav");
       add(["Available + Unavailable", r.live.avail + r.live.unav]); add(["Difference (SALDO - Available - Unavailable)", r.saldo - r.live.avail - r.live.unav], "bold");
       add([`Uploaded ${chkName}: Available`, r.chkCount ? r.avail : undefined], "avail"); add([`Uploaded ${chkName}: Unavailable`, r.chkCount ? r.unav : undefined], "unav");
+      if (r.chkCount) { add(["Difference vs uploaded: Available", r.live.avail - r.avail], "bold"); add(["Difference vs uploaded: Unavailable", r.live.unav - r.unav], "bold"); }
     } else {
       add([`E. CROSS CHECK (${chkName})`], "title");
       if (r.chkCount) {
@@ -346,5 +347,11 @@
     return m ? chkbudRow(m, chkbudYears(parts, thisYear)) : { avail: 0, unav: 0 };
   }
 
-  root.CB = { DATECOL, dayToIso, KINDS, FORMULA, KEEP, RAW, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
+  // App figures minus the uploaded CHKBUD, available and unavailable apart so a wrong split shows too. null = not in CHKBUD, text "" = same.
+  function uploadedDiff(r) {
+    if (!r.chkCount) return null;
+    const parts = r.live ? [["available", r.live.avail - r.avail], ["unavailable", r.live.unav - r.unav]] : [["saldo", r.diff]];
+    return { text: parts.filter(p => Math.abs(p[1]) >= 1).map(p => p[0] + " " + (p[1] > 0 ? "+" : "-") + Math.round(Math.abs(p[1])).toLocaleString("en-US")).join(", ") };
+  }
+  root.CB = { uploadedDiff, DATECOL, dayToIso, KINDS, FORMULA, KEEP, RAW, kindOf, sheetRows, toObjects, asArray, recap, toExcel, addTable, fileName, PEM_HDR, normCode, chkbud, chkbudOne, pemTotal };
 })(typeof window !== "undefined" ? window : globalThis);
